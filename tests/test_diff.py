@@ -127,6 +127,8 @@ def test_total_bytes_always_equals_the_sum_of_file_bytes(feature_repo):
         ("vendor/rack/lib.rb", "vendor/**"),
         ("static/app.min.js", "**/*.min.js"),
         ("app.min.js", "**/*.min.js"),
+        ("docs/guide.md", "docs/**/guide.md"),
+        ("docs/v1.md", "docs/**/*.md"),
         ("src/__snapshots__/a.snap", "**/__snapshots__/**"),
     ],
 )
@@ -155,6 +157,47 @@ def test_leading_slash_anchors_a_directory_pattern():
 def test_bare_directory_pattern_matches_at_any_depth():
     assert diff.path_matches("src/app.py", "src/") is True
     assert diff.path_matches("nested/src/app.py", "src/") is True
+
+
+def test_many_inner_globstars_are_matched_without_trying_every_subset():
+    """Each inner ``**`` may stand for no directory, but the attempts do not multiply."""
+    pattern = "/".join(["a", "**"] * 40) + "/x"
+    attempts = diff._fnmatch_attempts(pattern)
+    assert [len(pieces) for pieces in attempts] == [41]
+    assert diff.path_matches("a/" * 40 + "x", pattern) is True
+    assert diff.path_matches("a/q/" * 40 + "x", pattern) is True
+    assert diff.path_matches("a/" * 39 + "x", pattern) is False
+    assert diff.match_scope(pattern) == "a"
+
+
+@pytest.mark.parametrize(
+    ("path", "pattern"),
+    [("a", "/**/**"), ("a", "**/**/**"), ("dir/a", "**/**/"), ("a/b", "a/**/**/b")],
+)
+def test_a_run_of_globstars_means_one(path, pattern):
+    """Git reads consecutive ``**`` segments as one; each of these matches in Git."""
+    assert diff.path_matches(path, pattern) is True
+
+
+@pytest.mark.parametrize(
+    ("path", "pattern", "expected"),
+    [
+        # fnmatch reads [a/**/b] as one class holding a, /, * and b.
+        ("src/a/x", "src/[a/**/b]/x", True),
+        ("src/*/x", "src/[a/**/b]/x", True),
+        ("src/a/b/x", "src/[a/**/b]/x", False),
+        ("src/]/x", "src/[]/**/]/x", True),
+        ("src/a/x", "src/[!/**/]/x", True),
+        # An unclosed [ is a literal, so the ** after it is still a segment.
+        ("[a/b", "[a/**/b", True),
+        ("[a/q/b", "[a/**/b", True),
+        # A class elsewhere in the pattern leaves a real inner ** alone.
+        ("src/a/x", "src/**/[ab]/x", True),
+        ("src/q/a/x", "src/**/[ab]/x", True),
+    ],
+)
+def test_a_globstar_inside_a_character_class_is_not_a_segment(path, pattern, expected):
+    assert diff.path_matches(path, pattern) is expected
 
 
 def test_grounding_digest_is_exposed_and_changes_the_review_manifest(feature_repo):
@@ -271,6 +314,9 @@ SCOPE_PATTERNS = (
     "docs/a?/x.md",
     "docs/[ab]/*.md",
     "docs/guide.md",
+    "docs/**/guide.md",
+    "docs/**/v1/**",
+    "docs/api/**/*.md",
     "/Guide/",
     "src/",
     "**/*.md",
@@ -322,6 +368,8 @@ def test_match_scope_contains_every_match(pattern):
         ("/docs/**", "docs"),
         ("docs/api/*.md", "docs/api"),
         ("docs/guide.md", "docs/guide.md"),
+        ("docs/**/guide.md", "docs"),
+        ("docs/api/**/*.md", "docs/api"),
         ("/Guide/", "Guide"),
         ("src/", None),
         ("**/*.md", None),
