@@ -131,7 +131,7 @@ def test_a_runner_in_use_by_another_worktree_says_to_wait(feature_repo, tmp_path
     message = refused["error"]["message"]
     assert f"by run {first['run_id']} (" in message
     assert "wait for that run to finish" in message
-    assert "gc" not in message
+    assert "agentic-preflight gc" not in message
     assert refused["next"]["command"] == "agentic-preflight status --all"
     assert [path.name for path in _runs_dir(feature_repo).iterdir()] == [first["run_id"]]
     assert _record(feature_repo, first["run_id"])["state"] not in ("ORPHANED", "ABORTED")
@@ -151,9 +151,7 @@ def test_start_warns_when_its_rebase_leaves_a_published_branch_behind(feature_re
     assert "published_branch_rewritten" in names
 
 
-def test_start_does_not_warn_when_the_published_branch_still_fast_forwards(
-    feature_repo, bare_remote
-):
+def test_start_does_not_warn_when_it_does_not_rebase(feature_repo, bare_remote):
     configure_base(feature_repo, REUSABLE)
     git("push", "-u", "origin", "feature/x", cwd=feature_repo)
 
@@ -161,3 +159,56 @@ def test_start_does_not_warn_when_the_published_branch_still_fast_forwards(
 
     assert started["data"].get("published_rewrite") is None
     assert "Warning" not in started["next"]["instruction"]
+
+
+def test_start_does_not_blame_its_rebase_for_a_branch_that_had_already_diverged(
+    feature_repo, bare_remote
+):
+    configure_base(feature_repo, REUSABLE)
+    git("push", "-u", "origin", "feature/x", cwd=feature_repo)
+    git("commit", "--amend", "-m", "reworded locally after publishing", cwd=feature_repo)
+    _advance_origin_main(feature_repo)
+
+    started = ScriptedAgent(feature_repo).run("start")
+
+    assert started["data"]["sync"]["rebased"] is True
+    assert started["data"].get("published_rewrite") is None
+
+
+def test_an_abandoned_holder_in_another_worktree_gets_gc_advice(feature_repo, tmp_path):
+    configure_base(feature_repo, REUSABLE)
+    first = ScriptedAgent(feature_repo).run("start")
+    other = tmp_path / "other"
+    git("worktree", "add", "-b", "feature/y", str(other), "main", cwd=feature_repo)
+    write(other, "src/second.py", "v = 2\n")
+    commit_all(other, "second change")
+    # The first worktree moves on without running `start` again: its run never finishes.
+    write(feature_repo, "src/extra.py", "v = 1\n")
+    commit_all(feature_repo, "move the source head")
+
+    refused = ScriptedAgent(other).run("start", expect=ExitCode.NEEDS_HUMAN)
+
+    message = refused["error"]["message"]
+    assert f"by run {first['run_id']} (" in message
+    assert "abandoned (source worktree moved)" in message
+    assert refused["next"]["command"] == "agentic-preflight gc"
+    assert [path.name for path in _runs_dir(feature_repo).iterdir()] == [first["run_id"]]
+
+
+def test_a_detached_runner_with_uncommitted_changes_is_leased_again(feature_repo):
+    """A detached runner counts as released, so a held one must go back on its branch."""
+    configure_base(feature_repo, REUSABLE)
+    agent = ScriptedAgent(feature_repo)
+    started = agent.run("start")
+    runner = Path(started["data"]["worktree_path"])
+    git("checkout", "-q", "--detach", cwd=runner)
+    write(runner, "src/app.py", "uncommitted repair\n")
+    write(feature_repo, "src/extra.py", "v = 1\n")
+    commit_all(feature_repo, "move the source head")
+
+    agent.run("start", expect=ExitCode.NEEDS_HUMAN)
+
+    assert (runner / "src/app.py").read_text() == "uncommitted repair\n"
+    assert git("symbolic-ref", "--short", "HEAD", cwd=runner) == f"ap/{started['run_id']}"
+    held = [e for e in _events(feature_repo, started["run_id"]) if e.get("event") == "runner_held"]
+    assert [(e["reason"], e["leased"]) for e in held] == [("runner has uncommitted changes", True)]

@@ -138,12 +138,17 @@ Releasing deletes the branch, so a runner detached while its branch holds a comm
 longer descends from the reviewed head, holds a merge commit, or cannot be read is put
 back on that branch and kept. A kept runner stays leased until `gc`, and the orphaned
 run's log records why: a `runner_held` event with a `reason`, or a
-`runner_release_failed` event when the release itself failed.
+`runner_release_failed` event when the release itself failed. A kept runner that was
+detached is put back on its branch when the branch contains its `HEAD`. Otherwise it
+stays detached and the event carries `leased: false`: a detached runner counts as
+released, so the next run resets and cleans it.
 A `start` that cannot lease the runner exits 4 (`needs_human`) before it creates a run
 record, so retrying leaves nothing behind. The message names the run that holds the
 runner, and `data.conflicting_run_id` repeats it. When that run has ended, `next.command`
-is `agentic-preflight gc`: `abort` and `finish` cannot act on an ended run. When that run
-is still active in another worktree, `next.command` is `agentic-preflight status --all`:
+is `agentic-preflight gc`: `abort` and `finish` cannot act on an ended run. It is also
+`gc` when that run is still active but abandoned, because its source worktree
+disappeared, lost its lease, or moved its head; `gc` orphans such a run. When that run
+is active and not abandoned, `next.command` is `agentic-preflight status --all`:
 the clone has one runner, so wait for that run to finish and do not retry in a loop.
 On an unchanged head, a different intent or configuration requires
 `--replace`, which preserves the replaced run as `ORPHANED`. Age alone never expires a
@@ -153,7 +158,8 @@ rebases the validation worktree onto that exact fresh base. In-place mode theref
 rebases the PR branch itself. When a rebase would change what merging the branch lands,
 for example by dropping an `-s ours` merge that reverts a branch already in the base, it
 merges the base in instead and reports `data.sync.merged: true`. When `origin` already
-holds the branch and the rebase rewrote commits published there, the verified head no
+holds the branch, the branch descended from it before the rebase, and the rebase rewrote
+commits published there, the verified head no
 longer descends from the published one and a plain push is rejected as a non-fast-forward.
 `start` then reports `data.published_rewrite` (`ref` and `sha` of the published branch, read
 from the remote-tracking ref without fetching it), appends a warning to `next.instruction`,

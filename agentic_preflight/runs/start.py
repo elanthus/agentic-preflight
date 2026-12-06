@@ -155,19 +155,43 @@ def _release_idle_runner(session: Session, run: RunDoc) -> None:
     if not path or not Path(path).exists():
         return
     try:
+        # A detached runner counts as released, so another run may have leased it
+        # since. On that run's branch it is no longer this run's to release or hold.
+        if gitx.current_branch_or_none(path) not in ("HEAD", run.worktree_branch):
+            return
         reason = _runner_hold_reason(run, path)
         if reason is None:
             release_run_worktree(session, run)
             with session.store.transaction(run.run_id) as doc:
                 doc.worktree_released = True
             return
-        if reason in (_HOLD_BRANCH_COMMITS, _HOLD_BRANCH_UNREADABLE):
+        if reason in (_HOLD_BRANCH_COMMITS, _HOLD_BRANCH_UNREADABLE) or _branch_reaches_head(
+            run, path
+        ):
             _reattach_runner(path, run)
-        session.store.append_event(run.run_id, {"event": "runner_held", "reason": reason})
+        # A runner left detached is not leased: the next run resets and cleans it.
+        leased = gitx.current_branch_or_none(path) != "HEAD"
+        session.store.append_event(
+            run.run_id, {"event": "runner_held", "reason": reason, "leased": leased}
+        )
     except Exception as exc:  # noqa: BLE001 - orphaning must complete regardless
         session.store.append_event(
             run.run_id, {"event": "runner_release_failed", "error": str(exc)[:500]}
         )
+
+
+def _branch_reaches_head(run: RunDoc, path: str) -> bool:
+    """Whether the run's validation branch contains the runner's ``HEAD``.
+
+    Switching a detached runner to such a branch drops no commit, and Git refuses
+    the switch rather than overwrite an uncommitted change.
+    """
+    if not run.worktree_branch:
+        return False
+    ref = f"refs/heads/{run.worktree_branch}"
+    if gitx.run(path, "rev-parse", "--verify", "--quiet", ref, check=False).returncode != 0:
+        return False
+    return gitx.is_ancestor(path, "HEAD", ref)
 
 
 _HOLD_BRANCH_COMMITS = "validation branch holds commits the runner's HEAD does not"
@@ -195,8 +219,9 @@ def _reattach_runner(path: str, run: RunDoc) -> None:
     """Put a held, detached runner back on its run's branch, so it stays leased.
 
     A detached runner counts as released, and the next run would lease it and
-    reset it. The runner is clean at the reviewed head, which the source branch
-    still reaches, so switching to the validation branch loses nothing.
+    reset it. Callers switch only when that loses nothing: the runner is clean at
+    the reviewed head, which the source branch still reaches, or the branch
+    contains the runner's HEAD.
     """
     if run.worktree_branch and gitx.current_branch(path) == "HEAD":
         gitx.run(path, "switch", "--quiet", run.worktree_branch)
@@ -701,17 +726,47 @@ def _refuse_leased_runner(ctx: _StartContext) -> None:
             ),
             next_command="agentic-preflight gc",
         )
+    abandoned = _abandoned_reason(ctx.session, holder)
+    if abandoned is not None:
+        raise NeedsHuman(
+            f"{held}, by run {holder.run_id} ({holder.state.value}) from "
+            f"{holder.source_worktree_path}, which is abandoned ({abandoned}); "
+            "run `agentic-preflight gc` to orphan that run and release the runner",
+            data=data,
+            next_instruction=(
+                "Run `gc`, then start again. If `gc` retains the run, show the user what "
+                "it reports in `data.retained`; the runner may still hold work."
+            ),
+            next_command="agentic-preflight gc",
+        )
     raise NeedsHuman(
         f"{held}, by run {holder.run_id} ({holder.state.value}) from "
         f"{holder.source_worktree_path}; the repository has one reusable runner, so "
         "wait for that run to finish, or finish or abort it from its own worktree",
         data=data,
         next_instruction=(
-            "Another worktree's run is using the runner. Do not retry in a loop: wait "
-            "until that run finishes, then start again."
+            "Another run is using the runner. Do not retry in a loop: wait until that "
+            "run finishes, then start again."
         ),
         next_command="agentic-preflight status --all",
     )
+
+
+def _abandoned_reason(session: Session, holder: RunDoc) -> str | None:
+    """Why `gc` would orphan the active run ``holder``, or ``None`` when it would not.
+
+    A run whose source worktree is gone or has moved on never finishes, so waiting
+    for it is the wrong advice. This asks the question the way `gc` does; a
+    failure to answer reads as not abandoned.
+    """
+    from .lifecycle import _classify_abandoned
+
+    try:
+        active = session.store.list_active()
+        reason = _classify_abandoned(session, holder, active, set(active.values()))
+    except (gitx.GitError, OSError):
+        return None
+    return reason
 
 
 def _require_changes(ctx: _StartContext) -> str:
@@ -1142,6 +1197,10 @@ def _published_rewrite(
         if published.returncode != 0:
             return None
         sha = published.stdout.strip()
+        # Only a branch that fast-forwarded the published one before the rebase,
+        # and no longer does, was left behind by this rebase.
+        if not gitx.is_ancestor(ctx.repo, sha, sync_result.head_before):
+            return None
         if gitx.is_ancestor(ctx.repo, sha, sync_result.head_after):
             return None
     except (gitx.GitError, OSError):
