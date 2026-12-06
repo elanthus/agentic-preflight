@@ -212,7 +212,6 @@ EMITTED_NOT_DOCUMENTED: dict[str, set[str]] = {
     # emitted but undocumented
     "start": {
         "changed_files",
-        "conflicting_run_id",
         "copied_files",
         "existing_intent",
         "head_sha",

@@ -149,6 +149,33 @@ def create(repo: Path | str, *, path: Path | str, branch: str, head_sha: str) ->
     return path
 
 
+def reusable_lease(path: Path | str) -> str | None:
+    """What the reusable runner at ``path`` is leased on, or ``None`` when it is free.
+
+    A released runner is detached, and a runner that does not exist yet is free.
+    A path that is not a linked worktree raises :class:`WorktreeError`.
+    """
+    path = Path(path)
+    if not path.exists():
+        return None
+    if not (path / ".git").is_file():
+        raise WorktreeError(f"reusable runner path exists but is not a linked worktree: {path}")
+    try:
+        current = gitx.current_branch(path)
+    except gitx.NotOnBranch as exc:
+        return exc.ref
+    return None if current == "HEAD" else f"branch {current!r}"
+
+
+def leased_message(path: Path | str, lease: str) -> str:
+    """The refusal for a leased runner when the run that holds it is not known."""
+    return (
+        f"reusable runner {path} is still leased on {lease}; "
+        "run `agentic-preflight status --all` to find the run that holds it. "
+        "`agentic-preflight gc` releases the runner of a run that has ended"
+    )
+
+
 def acquire_reusable(repo: Path | str, *, path: Path | str, branch: str, head_sha: str) -> Path:
     """Create or lease the repository's single persistent validation runner.
 
@@ -161,18 +188,9 @@ def acquire_reusable(repo: Path | str, *, path: Path | str, branch: str, head_sh
     if not path.exists():
         return create(repo, path=path, branch=branch, head_sha=head_sha)
 
-    if not (path / ".git").is_file():
-        raise WorktreeError(f"reusable runner path exists but is not a linked worktree: {path}")
-    try:
-        current = gitx.current_branch(path)
-        lease = None if current == "HEAD" else f"branch {current!r}"
-    except gitx.NotOnBranch as exc:
-        lease = exc.ref
+    lease = reusable_lease(path)
     if lease is not None:
-        raise WorktreeError(
-            f"reusable runner {path} is still leased on {lease}; "
-            "run `agentic-preflight status` and finish, abort, or recover that run first"
-        )
+        raise WorktreeError(leased_message(path, lease))
     if gitx.run(repo, "rev-parse", "--verify", branch, check=False).returncode == 0:
         raise WorktreeError(f"branch {branch} already exists; refusing to reuse it for a new run")
 

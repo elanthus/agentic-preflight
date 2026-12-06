@@ -130,20 +130,35 @@ the record, journal, ownership, and user work stay as they are. Only 0.7.0 throu
 can retire such a run. Completed history and runs without a journal are unaffected.
 A moved source head orphans the stale run without deleting its evidence or fixes and then
 starts fresh. In `reusable` mode, an orphaned run with no fix commits releases its runner
-at once, so the fresh run can lease it, but only when the runner is clean and both its
-`HEAD` and its validation branch are still at the reviewed head. Releasing deletes the
-branch, so a runner detached at the reviewed head while its branch holds a commit, no
+at once, so the fresh run can lease it, but only when the runner is clean, its `HEAD` is
+the reviewed head or a commit with the same tree, and its validation branch holds nothing
+beyond that `HEAD`. Merge-back rebases the source branch separately from the runner, so
+after it the two are different commits with one tree, and the runner is still released.
+Releasing deletes the branch, so a runner detached while its branch holds a commit, no
 longer descends from the reviewed head, holds a merge commit, or cannot be read is put
-back on that branch and kept, without an event. Otherwise, or if the release fails (recorded as a
-`runner_release_failed` event), the runner stays leased until `gc`, and the fresh run's
-`start` exits 4 (`needs_human`) because the runner is still leased. On an unchanged head, a different intent or configuration requires
+back on that branch and kept. A kept runner stays leased until `gc`, and the orphaned
+run's log records why: a `runner_held` event with a `reason`, or a
+`runner_release_failed` event when the release itself failed.
+A `start` that cannot lease the runner exits 4 (`needs_human`) before it creates a run
+record, so retrying leaves nothing behind. The message names the run that holds the
+runner, and `data.conflicting_run_id` repeats it. When that run has ended, `next.command`
+is `agentic-preflight gc`: `abort` and `finish` cannot act on an ended run. When that run
+is still active in another worktree, `next.command` is `agentic-preflight status --all`:
+the clone has one runner, so wait for that run to finish and do not retry in a loop.
+On an unchanged head, a different intent or configuration requires
 `--replace`, which preserves the replaced run as `ORPHANED`. Age alone never expires a
 run.
 Before review, the command fetches the configured base from `origin` when available and
 rebases the validation worktree onto that exact fresh base. In-place mode therefore
 rebases the PR branch itself. When a rebase would change what merging the branch lands,
 for example by dropping an `-s ours` merge that reverts a branch already in the base, it
-merges the base in instead and reports `data.sync.merged: true`. A sync conflict is aborted
+merges the base in instead and reports `data.sync.merged: true`. When `origin` already
+holds the branch and the rebase rewrote commits published there, the verified head no
+longer descends from the published one and a plain push is rejected as a non-fast-forward.
+`start` then reports `data.published_rewrite` (`ref` and `sha` of the published branch, read
+from the remote-tracking ref without fetching it), appends a warning to `next.instruction`,
+and records a `published_branch_rewritten` event; the run continues. Tell the user at
+once, because only they can choose a force-push. A sync conflict is aborted
 cleanly and reported; no conflicted rebase or merge is left in progress. It exits 4 with
 `sync_conflict`, `data.base_ref`, `data.base_sha`, `data.head_before`,
 `data.conflicting_files`, and `data.worktree_path`. A rebase that fails for a reason

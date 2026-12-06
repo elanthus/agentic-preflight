@@ -139,38 +139,56 @@ def _release_idle_runner(session: Session, run: RunDoc) -> None:
     """Free an orphaned run's reusable runner when it provably holds no work.
 
     Releasing resets and cleans the checkout and deletes its branch, so it
-    happens only when no fix commits were recorded, the runner is clean, and
-    both its HEAD and its validation branch are still the reviewed head.
-    Otherwise, or on any failure, the runner stays leased for ``gc`` and a
-    later start reports it as before. A runner held because its branch holds
+    happens only when no fix commits were recorded, the runner is clean, its
+    HEAD is the reviewed head or a commit with the same tree, and its validation
+    branch holds nothing beyond that HEAD. Merge-back rebases the source branch
+    on its own, so after it the reviewed head and the runner's HEAD are different
+    commits with one tree; `gc` accepts the same. Otherwise the runner stays
+    leased for ``gc`` and a ``runner_held`` event records why; a failed release
+    records ``runner_release_failed``. A runner held because its branch holds
     commits, or a branch history that cannot be read, is detached; it is put
     back on that branch so the next run cannot lease it.
     """
-    if run.fix_commits or run.worktree_released or worktree_mode(run) != "reusable":
+    if run.worktree_released or worktree_mode(run) != "reusable":
         return
     path = run.worktree_path
     if not path or not Path(path).exists():
         return
     try:
-        if not gitx.is_clean(path) or gitx.rev_parse(path, "HEAD") != run.head_sha:
+        reason = _runner_hold_reason(run, path)
+        if reason is None:
+            release_run_worktree(session, run)
+            with session.store.transaction(run.run_id) as doc:
+                doc.worktree_released = True
             return
-        # Release deletes the branch, which a detached checkout does not show.
-        # Like any other hold, a branch history that cannot be read keeps the
-        # runner leased without an event; `gc` reports it.
-        try:
-            hidden = bool(_branch_only_commits(run, path, [], head=run.head_sha))
-        except (UnreadableFixHistory, gitx.GitError, OSError):
-            hidden = True
-        if hidden:
+        if reason in (_HOLD_BRANCH_COMMITS, _HOLD_BRANCH_UNREADABLE):
             _reattach_runner(path, run)
-            return
-        release_run_worktree(session, run)
-        with session.store.transaction(run.run_id) as doc:
-            doc.worktree_released = True
+        session.store.append_event(run.run_id, {"event": "runner_held", "reason": reason})
     except Exception as exc:  # noqa: BLE001 - orphaning must complete regardless
         session.store.append_event(
             run.run_id, {"event": "runner_release_failed", "error": str(exc)[:500]}
         )
+
+
+_HOLD_BRANCH_COMMITS = "validation branch holds commits the runner's HEAD does not"
+_HOLD_BRANCH_UNREADABLE = "validation branch history could not be read"
+
+
+def _runner_hold_reason(run: RunDoc, path: str) -> str | None:
+    """Why an orphaned run's runner must stay leased, or ``None`` when it holds no work."""
+    if run.fix_commits:
+        return "run recorded fix commits"
+    if not gitx.is_clean(path):
+        return "runner has uncommitted changes"
+    head = gitx.rev_parse(path, "HEAD")
+    if head != run.head_sha and gitx.tree_sha(path, head) != gitx.tree_sha(path, run.head_sha):
+        return "runner HEAD differs from the reviewed head"
+    # Release deletes the branch, which a detached checkout does not show.
+    try:
+        hidden = bool(_branch_only_commits(run, path, [], head=head))
+    except (UnreadableFixHistory, gitx.GitError, OSError):
+        return _HOLD_BRANCH_UNREADABLE
+    return _HOLD_BRANCH_COMMITS if hidden else None
 
 
 def _reattach_runner(path: str, run: RunDoc) -> None:
@@ -634,6 +652,68 @@ def _resolve_existing_run(ctx: _StartContext, *, replace: bool) -> Envelope | No
     return None
 
 
+def _refuse_leased_runner(ctx: _StartContext) -> None:
+    """Refuse a start that cannot lease the reusable runner, before any record exists.
+
+    The repository has one runner, so every other source worktree waits while a
+    run holds it. Checking first keeps a refused start from leaving a run record
+    behind, and lets the refusal name the holder: a live run to wait for, or an
+    ended one whose runner ``gc`` releases. Acquisition checks again afterwards.
+    """
+    if ctx.cfg.worktree.mode != "reusable":
+        return
+    runner = ctx.session.store.worktrees_dir / "runner"
+    try:
+        lease = worktree.reusable_lease(runner)
+    except (worktree.WorktreeError, gitx.GitError, OSError):
+        return  # acquisition reports what is wrong with the path
+    if lease is None:
+        return
+    holder: RunDoc | None = None
+    match = re.fullmatch(r"branch 'ap/(?P<run_id>[^']+)'", lease)
+    if match is not None:
+        try:
+            holder = ctx.session.store.load_run(match["run_id"])
+        except (RunReadError, UnknownRun):
+            holder = None
+    held = f"reusable runner {runner} is still leased on {lease}"
+    data: dict[str, Any] = {"worktree_path": str(runner)}
+    if holder is None:
+        raise NeedsHuman(
+            worktree.leased_message(runner, lease),
+            data=data,
+            next_instruction=(
+                "Inspect the existing validation checkout and run records before "
+                "reclaiming anything; an interrupted run may still own commits."
+            ),
+            next_command="agentic-preflight gc",
+        )
+    data["conflicting_run_id"] = holder.run_id
+    if holder.state in TERMINAL_STATES:
+        raise NeedsHuman(
+            f"{held}, by run {holder.run_id}, which ended as {holder.state.value}; "
+            "run `agentic-preflight gc` to release the runner. "
+            "`abort` and `finish` cannot act on an ended run",
+            data=data,
+            next_instruction=(
+                "Run `gc`, then start again. If `gc` retains the run, show the user what "
+                "it reports in `data.retained`; the runner may still hold work."
+            ),
+            next_command="agentic-preflight gc",
+        )
+    raise NeedsHuman(
+        f"{held}, by run {holder.run_id} ({holder.state.value}) from "
+        f"{holder.source_worktree_path}; the repository has one reusable runner, so "
+        "wait for that run to finish, or finish or abort it from its own worktree",
+        data=data,
+        next_instruction=(
+            "Another worktree's run is using the runner. Do not retry in a loop: wait "
+            "until that run finishes, then start again."
+        ),
+        next_command="agentic-preflight status --all",
+    )
+
+
 def _require_changes(ctx: _StartContext) -> str:
     try:
         merge_base = gitx.merge_base(ctx.repo, ctx.base_ref, "HEAD")
@@ -1043,6 +1123,39 @@ def _run_setup_command(
     return copied, assessment, setup_result
 
 
+def _published_rewrite(
+    ctx: _StartContext, sync_result: syncmod.SyncResult
+) -> dict[str, str] | None:
+    """Name the published branch this run's rebase leaves behind, if there is one.
+
+    Synchronizing rebases the branch onto the fresh base, and merge-back does the
+    same to the source branch. When ``origin`` already holds the branch with
+    commits the rebase rewrote, the verified head does not descend from the
+    published one and a plain push is rejected as a non-fast-forward. The
+    remote-tracking ref is read as it stands; this never fetches the branch.
+    """
+    if not sync_result.rebased or sync_result.remote is None:
+        return None
+    ref = f"refs/remotes/{sync_result.remote}/{ctx.branch}"
+    try:
+        published = gitx.run(ctx.repo, "rev-parse", "--verify", "--quiet", ref, check=False)
+        if published.returncode != 0:
+            return None
+        sha = published.stdout.strip()
+        if gitx.is_ancestor(ctx.repo, sha, sync_result.head_after):
+            return None
+    except (gitx.GitError, OSError):
+        return None
+    return {"ref": f"{sync_result.remote}/{ctx.branch}", "sha": sha}
+
+
+_PUBLISHED_REWRITE_WARNING = (
+    " Warning: synchronizing rebased commits that {ref} already holds, so the "
+    "verified branch will not fast-forward it and a plain push will be rejected. "
+    "Tell the user now; only they can choose a force-push."
+)
+
+
 def _prime_review(
     ctx: _StartContext,
     run_id: str,
@@ -1073,13 +1186,23 @@ def _prime_review(
         },
     )
 
+    rewrite = _published_rewrite(ctx, sync_result)
+    if rewrite is not None:
+        ctx.session.store.append_event(run_id, {"event": "published_branch_rewritten", **rewrite})
+
     run = evidence.advance(ctx.session, evidence.discover(ctx.session, run))
+
+    instruction = (
+        "Fetch the diff before judging it."
+        if run.state is State.REVIEW_AWAITING_FINDINGS
+        else next_hint(run.state)[0]
+    )
+    if rewrite is not None and instruction is not None:
+        instruction += _PUBLISHED_REWRITE_WARNING.format(ref=rewrite["ref"])
 
     return envelope_for(
         run,
-        next_instruction="Fetch the diff before judging it."
-        if run.state is State.REVIEW_AWAITING_FINDINGS
-        else next_hint(run.state)[0],
+        next_instruction=instruction,
         next_command="agentic-preflight context"
         if run.state is State.REVIEW_AWAITING_FINDINGS
         else next_hint(run.state)[1],
@@ -1096,6 +1219,7 @@ def _prime_review(
             intent_source="user",
             producer=ctx.producer,
             sync=sync_result.as_dict(),
+            published_rewrite=rewrite,
             changed_files=changed,
             risk=assessment.model_dump(mode="json"),
             # Names only. Contents are never read, logged, or echoed.
@@ -1146,6 +1270,7 @@ def _start(
     if ctx.cfg.worktree.mode != "in_place":
         _reclaim_checkouts_from_ended_runs(session)
     merge_base = _require_changes(ctx)
+    _refuse_leased_runner(ctx)
     run_id = new_run_id()
     # Hold the new run's operation lock until the run is ready for review, as
     # every other mutating command does. Released earlier, a concurrent
