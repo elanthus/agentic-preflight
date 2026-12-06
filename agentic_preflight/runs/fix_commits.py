@@ -122,6 +122,53 @@ def patch_unlanded(repo: Path | str, fix_commits: list[str], base: str, head: st
     return [sha for sha in fix_commits if sha not in matched]
 
 
+def unlanded_fix_commits(repo: Path | str, run: RunDoc) -> list[str]:
+    """Return fixes with no patch-equivalent commit in merged run history.
+
+    Mergeback cherry-picks, so source SHA ancestry cannot prove that a fix
+    landed. The run's post-mergeback ``head_sha`` is durable even after its
+    branch moves; compare stable patch IDs within that reviewed history.
+    """
+    try:
+        return patch_unlanded(repo, list(run.fix_commits), run.merge_base_sha, run.head_sha)
+    except gitx.GitError:
+        # Missing or corrupt history is not permission to destroy the only
+        # remaining ref to a fix. Report it as unmerged and require --force.
+        return list(run.fix_commits)
+
+
+def unlanded_after_mergeback(session: Session, run: RunDoc) -> list[str]:
+    """The fixes of a run closed short of ``DONE`` that merge-back did not land.
+
+    Merge-back keeps ``fix_commits`` on the record after it cherry-picks them, so
+    the list alone cannot tell a run closed before merge-back from one closed
+    after it. Before merge-back ``head_sha`` is the reviewed head the fixes sit
+    on top of; only merge-back moves it, in an isolated mode, to the head that
+    holds their cherry-picks. The fixes count as landed only when the event log
+    says so and the history agrees: the last ``mergeback_ok`` event names
+    ``head_sha`` as its ``post_sha``, and each fix has a patch-equivalent commit
+    in ``merge_base_sha..head_sha``. An event log that cannot be read, or one
+    without that event, leaves every fix unlanded.
+    """
+    if not run.fix_commits:
+        return []
+    if not _mergeback_recorded_head(session, run):
+        return list(run.fix_commits)
+    return unlanded_fix_commits(session.repo_root, run)
+
+
+def _mergeback_recorded_head(session: Session, run: RunDoc) -> bool:
+    """Whether the last successful merge-back the log records produced ``head_sha``."""
+    try:
+        events = session.store.load_events(run.run_id)
+    except OSError:
+        return False
+    for event in reversed(events):
+        if event.get("event") == "mergeback_ok":
+            return bool(run.head_sha) and event.get("post_sha") == run.head_sha
+    return False
+
+
 def _is_empty(checkout: str, sha: str) -> bool:
     """Whether a single-parent commit leaves its parent's tree unchanged."""
     trees = gitx._lines(gitx.out(checkout, "rev-parse", f"{sha}^{{tree}}", f"{sha}^^{{tree}}"))

@@ -35,6 +35,8 @@ Saved configuration snapshots ignore keys that a later release removed. Those ke
 For readable nonterminal runs, `gc` can mark a run orphaned when its source worktree or lease disappears, or when its source head moves after startup.
 It does not orphan a run while a run command is still executing.
 It keeps isolated resources that contain unmerged fixes unless you use `--force`.
+Fixes that merge-back already cherry-picked onto the source branch are not unmerged, so `gc` reclaims a run orphaned after merge-back.
+A run orphaned before merge-back keeps its fixes and its validation checkout.
 A run that `abort --force` ended has already discarded its fixes, so `gc` reclaims it.
 It also keeps a validation worktree that has uncommitted changes, or whose `HEAD` is neither the recorded head, a recorded fix, nor a commit with the tree of the recorded head or the last recorded fix, unless you use `--force`.
 In-place source commits stay intact.
@@ -50,6 +52,7 @@ When the mode cannot be determined, for example because the record cannot be rea
 A repeated `start` with the same head, intent, base, and effective configuration resumes the matching run.
 If the source head moved, `start` marks the old run `ORPHANED` and continues.
 It does not delete the old run's evidence, validation worktree, or fix commits.
+In `reusable` mode it releases the old run's runner when the run recorded no fix commits or merge-back already landed them all; otherwise the runner stays leased until `gc`.
 A different intent on the same unchanged head is ambiguous. It requires `start --replace`.
 Replacement has the same preserve-first behavior.
 No run expires because it is old.

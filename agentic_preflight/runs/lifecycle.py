@@ -45,7 +45,8 @@ from .fix_commits import (
     _branch_only_commits,
     branch_fix_commits,
     listed_branch_commits,
-    patch_unlanded,
+    unlanded_after_mergeback,
+    unlanded_fix_commits,
 )
 
 
@@ -417,10 +418,11 @@ def _unlanded_terminal_fixes(session: Session, run: RunDoc) -> list[str]:
     if not run.fix_commits or is_in_place(run):
         return []
     if run.state is State.DONE:
-        return _unlanded_fix_commits(session.repo_root, run)
+        return unlanded_fix_commits(session.repo_root, run)
     if _fix_commits_discarded(session.store, run):
         return []
-    return list(run.fix_commits)
+    # Orphaned, or aborted without --force: merge-back may already have landed them.
+    return unlanded_after_mergeback(session, run)
 
 
 def _fix_commits_discarded(store: Store, run: RunDoc) -> bool:
@@ -818,21 +820,6 @@ def _reclaim_released_runners(
         if removed.returncode == 0:
             reclaimed.append(str(runner))
     return reclaimed
-
-
-def _unlanded_fix_commits(repo: Path, run: RunDoc) -> list[str]:
-    """Return fixes with no patch-equivalent commit in merged run history.
-
-    Mergeback cherry-picks, so source SHA ancestry cannot prove that a fix
-    landed. The run's post-mergeback ``head_sha`` is durable even after its
-    branch moves; compare stable patch IDs within that reviewed history.
-    """
-    try:
-        return patch_unlanded(repo, list(run.fix_commits), run.merge_base_sha, run.head_sha)
-    except gitx.GitError:
-        # Missing or corrupt history is not permission to destroy the only
-        # remaining ref to a fix. Report it as unmerged and require --force.
-        return list(run.fix_commits)
 
 
 def _hook_status(repo: Path) -> HookStatus:

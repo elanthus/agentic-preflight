@@ -129,12 +129,16 @@ loads it exit 3 (`run_record_unreadable`), `status` reports the record as unread
 the record, journal, ownership, and user work stay as they are. Only 0.7.0 through 0.8.1
 can retire such a run. Completed history and runs without a journal are unaffected.
 A moved source head orphans the stale run without deleting its evidence or fixes and then
-starts fresh. In `reusable` mode, an orphaned run with no fix commits releases its runner
-at once, so the fresh run can lease it, but only when the runner is clean and both its
-`HEAD` and its validation branch are still at the reviewed head. Releasing deletes the
-branch, so a runner detached at the reviewed head while its branch holds a commit, no
-longer descends from the reviewed head, holds a merge commit, or cannot be read is put
-back on that branch and kept, without an event. Otherwise, or if the release fails (recorded as a
+starts fresh. In `reusable` mode, an orphaned run releases its runner at once, so the
+fresh run can lease it, when it recorded no fix commits or merge-back already landed
+every one of them. Merge-back landed them when the run's last `mergeback_ok` event names
+the recorded head and each fix has a patch-equivalent commit in that head's history, the
+rule `gc` applies. A run orphaned before merge-back keeps its runner. The runner must also
+be clean, its `HEAD` must be the recorded head or a commit with the same tree, and its
+validation branch must hold nothing beyond that `HEAD` and the recorded fixes. Releasing
+deletes the branch, so a runner detached while its branch holds such a commit, no longer
+descends from the recorded head, holds a merge commit, or cannot be read is put back on
+that branch and kept, without an event. Otherwise, or if the release fails (recorded as a
 `runner_release_failed` event), the runner stays leased until `gc`, and the fresh run's
 `start` exits 4 (`needs_human`) because the runner is still leased. On an unchanged head, a different intent or configuration requires
 `--replace`, which preserves the replaced run as `ORPHANED`. Age alone never expires a
@@ -1120,7 +1124,11 @@ Reconciles run directories, git worktrees, and `ap/*` branches. For a terminal r
 each fix commit is compared by stable patch ID with commits in that run's
 post-merge-back history. Patch-equivalent cherry-picks are safe to reclaim; anything
 with no equivalent remains reported as unmerged and is never removed without
-`--force`. Before it releases a `strict` or `reusable` validation worktree, `gc`
+`--force`. A `DONE` run always has that history. An `ORPHANED` run, or one aborted
+without `--force`, has it only when the last `mergeback_ok` event in its log names the
+recorded head; a run closed before merge-back, or whose event log cannot be read, keeps
+every fix commit reported as unmerged. When the history cannot be read, every fix
+commit is reported as unmerged too. Before it releases a `strict` or `reusable` validation worktree, `gc`
 also requires a checkout that is clean apart from copied files and whose `HEAD` is the
 recorded head, a recorded fix, or a commit with the tree of the recorded head or
 the last recorded fix, and whose validation branch holds no commit after the recorded
