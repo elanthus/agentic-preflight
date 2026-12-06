@@ -237,3 +237,18 @@ def test_gc_reclaims_a_run_aborted_after_mergeback_without_a_forced_marker(
     assert _record(feature_repo, run_id)["state"] == "ABORTED"
     assert run_id in env["data"]["removed"]
     assert _retained(env, run_id) == []
+
+
+def test_an_unreadable_event_log_leaves_every_fix_unlanded(tmp_path):
+    from types import SimpleNamespace
+
+    from agentic_preflight.runs.fix_commits import unlanded_after_mergeback
+
+    class UnreadableLog:
+        def load_events(self, run_id: str) -> list[dict]:
+            raise PermissionError(run_id)
+
+    session = SimpleNamespace(store=UnreadableLog(), repo_root=tmp_path)
+    run = SimpleNamespace(run_id="r_1", fix_commits=["a" * 40], head_sha="b" * 40)
+
+    assert unlanded_after_mergeback(session, run) == ["a" * 40]  # type: ignore[arg-type]
