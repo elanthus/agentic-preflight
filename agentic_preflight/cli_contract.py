@@ -114,6 +114,8 @@ class StartData(RunDataBase):
     intent_source: str | None = None
     producer: Producer | None = None
     sync: Obj | None = None
+    # The published branch a synchronizing rebase no longer descends from.
+    published_rewrite: Obj | None = None
     changed_files: list[str] | None = None
     risk: Obj | None = None
     copied_files: list[str] | None = None
