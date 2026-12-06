@@ -76,13 +76,14 @@ def _fnmatch_attempts(pattern: str) -> tuple[tuple[str, ...], ...]:
 def _split_at_inner_globstars(pattern: str) -> tuple[str, ...]:
     """Split ``pattern`` at each inner ``**`` segment.
 
-    A run of ``**`` segments means the same as one, so it is collapsed first. An
+    Segments are the text between separators outside character classes; see
+    :func:`_segments`. A run of ``**`` segments means the same as one, so it is collapsed first. An
     inner segment then has a non-empty segment on both sides, so a leading ``**/``
     (handled by its own retry) and a trailing ``/**`` or ``/**/`` are left alone:
     Git's ``a/**`` and ``a/**/`` never match ``a`` itself.
     """
     segments: list[str] = []
-    for segment in pattern.split("/"):
+    for segment in _segments(pattern):
         if not (segment == "**" and segments and segments[-1] == "**"):
             segments.append(segment)
     pieces: list[str] = []
@@ -96,6 +97,36 @@ def _split_at_inner_globstars(pattern: str) -> tuple[str, ...]:
             current.append(segment)
     pieces.append("/".join(current))
     return tuple(pieces)
+
+
+def _segments(pattern: str) -> list[str]:
+    """Split ``pattern`` at each ``/`` outside a character class.
+
+    ``fnmatchcase`` reads ``[a/**/b]`` as one class whose members include ``/`` and
+    ``*``, so nothing inside it is a segment. A class ends where ``fnmatch`` ends it:
+    at the first ``]`` after an optional ``!`` and an optional leading ``]``. A ``[``
+    with no such ``]`` is a literal.
+    """
+    segments: list[str] = []
+    start = index = 0
+    while index < len(pattern):
+        char = pattern[index]
+        if char == "[":
+            body = index + 1
+            if pattern.startswith("!", body):
+                body += 1
+            if pattern.startswith("]", body):
+                body += 1
+            close = pattern.find("]", body)
+            if close != -1:
+                index = close + 1
+                continue
+        elif char == "/":
+            segments.append(pattern[start:index])
+            start = index + 1
+        index += 1
+    segments.append(pattern[start:])
+    return segments
 
 
 def _matches_pieces(path: str, pieces: tuple[str, ...]) -> bool:

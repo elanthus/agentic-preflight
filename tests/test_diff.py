@@ -179,6 +179,27 @@ def test_a_run_of_globstars_means_one(path, pattern):
     assert diff.path_matches(path, pattern) is True
 
 
+@pytest.mark.parametrize(
+    ("path", "pattern", "expected"),
+    [
+        # fnmatch reads [a/**/b] as one class holding a, /, * and b.
+        ("src/a/x", "src/[a/**/b]/x", True),
+        ("src/*/x", "src/[a/**/b]/x", True),
+        ("src/a/b/x", "src/[a/**/b]/x", False),
+        ("src/]/x", "src/[]/**/]/x", True),
+        ("src/a/x", "src/[!/**/]/x", True),
+        # An unclosed [ is a literal, so the ** after it is still a segment.
+        ("[a/b", "[a/**/b", True),
+        ("[a/q/b", "[a/**/b", True),
+        # A class elsewhere in the pattern leaves a real inner ** alone.
+        ("src/a/x", "src/**/[ab]/x", True),
+        ("src/q/a/x", "src/**/[ab]/x", True),
+    ],
+)
+def test_a_globstar_inside_a_character_class_is_not_a_segment(path, pattern, expected):
+    assert diff.path_matches(path, pattern) is expected
+
+
 def test_grounding_digest_is_exposed_and_changes_the_review_manifest(feature_repo):
     base = git("rev-parse", "main", cwd=feature_repo)
     bundle = diff.build_bundle(feature_repo, base)
