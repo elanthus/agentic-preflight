@@ -764,7 +764,7 @@ def _abandoned_reason(session: Session, holder: RunDoc) -> str | None:
     try:
         active = session.store.list_active()
         reason = _classify_abandoned(session, holder, active, set(active.values()))
-    except (gitx.GitError, OSError):
+    except Exception:  # noqa: BLE001 - the refusal must still be reported
         return None
     return reason
 
@@ -1256,8 +1256,9 @@ def _prime_review(
         if run.state is State.REVIEW_AWAITING_FINDINGS
         else next_hint(run.state)[0]
     )
-    if rewrite is not None and instruction is not None:
-        instruction += _PUBLISHED_REWRITE_WARNING.format(ref=rewrite["ref"])
+    if rewrite is not None:
+        warning = _PUBLISHED_REWRITE_WARNING.format(ref=rewrite["ref"])
+        instruction = instruction + warning if instruction else warning.strip()
 
     return envelope_for(
         run,
