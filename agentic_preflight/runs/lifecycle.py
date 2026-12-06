@@ -41,6 +41,7 @@ from ._session import (
     worktree_mode,
 )
 from .fix_commits import (
+    _UNREGISTERED_STATES,
     UnreadableFixHistory,
     _branch_only_commits,
     branch_fix_commits,
@@ -76,6 +77,8 @@ def _abort_fix_commits(
     allows, and any failure only narrows the report to the recorded commits.
     """
     if not force:
+        if run.fix_commits and run.state not in _UNREGISTERED_STATES:
+            return _fix_commits_after_mergeback(session, run)
         try:
             return branch_fix_commits(session, run), None
         except UnreadableFixHistory as exc:
@@ -87,6 +90,29 @@ def _abort_fix_commits(
     with suppress(Exception):  # the report must not block the forced abort
         return branch_fix_commits(session, run), None
     return _listed_fix_commits(session, run), None
+
+
+def _fix_commits_after_mergeback(session: Session, run: RunDoc) -> tuple[list[str], str | None]:
+    """The commits a plain abort protects once the run is past its validation stages.
+
+    Merge-back cherry-picks the recorded fixes onto the source branch and keeps the
+    list on the record, so a fix that :func:`unlanded_after_mergeback` reports as
+    landed is not at risk. Landing the fixes does not make the rest of the branch
+    disposable: a commit made on it since is still deleted with it, so every commit
+    the branch or the checkout's ``HEAD`` holds beyond the recorded head counts
+    unless it is a landed fix. If merge-back landed nothing, the recorded list
+    stands as before. A listing that fails is reported as unreadable history.
+    """
+    recorded = list(run.fix_commits)
+    unlanded = unlanded_after_mergeback(session, run)
+    landed = {sha for sha in recorded if sha not in unlanded}
+    if not landed:
+        return recorded, None
+    try:
+        listed = listed_branch_commits(session, run)
+    except (gitx.GitError, OSError) as exc:
+        return _listed_fix_commits(session, run), str(exc) or type(exc).__name__
+    return unlanded + [sha for sha in listed if sha not in landed and sha not in unlanded], None
 
 
 def _listed_fix_commits(session: Session, run: RunDoc) -> list[str]:
@@ -361,9 +387,11 @@ def _collect_run(
     if not terminal:
         retained = None
         if run.fix_commits:
+            # Merge-back keeps the list on the record after it lands the fixes.
+            landed = not is_in_place(run) and not unlanded_after_mergeback(session, run)
             retained = {
                 "run_id": run_id,
-                "reason": "run still active with unmerged fix commits",
+                "reason": ACTIVE_LANDED_FIXES if landed else ACTIVE_UNMERGED_FIXES,
                 "fix_commits": run.fix_commits,
             }
         return False, retained, False
@@ -405,6 +433,8 @@ def _collect_run(
     return True, None, False
 
 
+ACTIVE_UNMERGED_FIXES = "run still active with unmerged fix commits"
+ACTIVE_LANDED_FIXES = "run still active; merge-back landed its fix commits"
 LOCKED_WORKTREE = "validation worktree is locked"
 LOCKED_WORKTREE_INSTRUCTION = (
     "A validation worktree is locked with `git worktree lock`, so it was retained; "
