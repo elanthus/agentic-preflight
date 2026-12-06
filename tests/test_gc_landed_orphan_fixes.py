@@ -252,3 +252,50 @@ def test_an_unreadable_event_log_leaves_every_fix_unlanded(tmp_path):
     run = SimpleNamespace(run_id="r_1", fix_commits=["a" * 40], head_sha="b" * 40)
 
     assert unlanded_after_mergeback(session, run) == ["a" * 40]  # type: ignore[arg-type]
+
+
+def test_start_keeps_the_runner_when_the_log_records_no_mergeback(
+    feature_repo, bare_remote, tmp_path, monkeypatch
+):
+    agent, run_id, runner, fix = _merged_back(feature_repo, tmp_path, monkeypatch, "reusable")
+    _drop_events(feature_repo, run_id, "mergeback_ok")
+    _move_source_head(feature_repo)
+
+    agent.run("start", expect=ExitCode.NEEDS_HUMAN)
+
+    assert _record(feature_repo, run_id)["worktree_released"] is False
+    assert git("rev-parse", "HEAD", cwd=runner) == fix
+
+
+@pytest.mark.parametrize("work", ["unrecorded_commit", "untracked_file"])
+def test_start_keeps_a_runner_that_holds_work_made_after_mergeback(
+    feature_repo, bare_remote, tmp_path, monkeypatch, work
+):
+    """Landed fixes do not make the rest of the runner disposable."""
+    agent, run_id, runner, _ = _merged_back(feature_repo, tmp_path, monkeypatch, "reusable")
+    write(runner, "src/later.py", "v = 2\n")
+    if work == "unrecorded_commit":
+        commit_all(runner, "work nothing recorded")
+    held = git("rev-parse", "HEAD", cwd=runner)
+    _move_source_head(feature_repo)
+
+    agent.run("start", expect=ExitCode.NEEDS_HUMAN)
+
+    assert _record(feature_repo, run_id)["worktree_released"] is False
+    assert git("rev-parse", "HEAD", cwd=runner) == held
+    assert (runner / "src" / "later.py").read_text(encoding="utf-8") == "v = 2\n"
+
+
+def test_start_releases_a_runner_whose_head_only_has_the_reviewed_tree(feature_repo, bare_remote):
+    """Without fix commits, a runner HEAD with the reviewed head's tree holds no work."""
+    _configure(feature_repo, "reusable")
+    agent = ScriptedAgent(feature_repo)
+    started = agent.run("start")
+    runner = Path(started["data"]["worktree_path"])
+    git("commit", "--allow-empty", "-m", "changes nothing", cwd=runner)
+    _move_source_head(feature_repo)
+
+    fresh = agent.run("start")
+
+    assert _record(feature_repo, started["run_id"])["worktree_released"] is True
+    assert fresh["data"]["worktree_path"] == str(runner)

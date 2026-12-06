@@ -188,8 +188,8 @@ def _reattach_runner(path: str, run: RunDoc) -> None:
     """Put a held, detached runner back on its run's branch, so it stays leased.
 
     A detached runner counts as released, and the next run would lease it and
-    reset it. The runner is clean at the reviewed head, which the source branch
-    still reaches, so switching to the validation branch loses nothing.
+    reset it. The runner is clean, so switching to the validation branch loses
+    nothing.
     """
     if run.worktree_branch and gitx.current_branch(path) == "HEAD":
         gitx.run(path, "switch", "--quiet", run.worktree_branch)
