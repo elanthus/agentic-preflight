@@ -215,3 +215,25 @@ def test_gc_retains_a_fix_recorded_after_the_merged_head(
     assert _retained(env, run_id) == [
         {"run_id": run_id, "reason": "unmerged fix commits", "fix_commits": [later]}
     ]
+
+
+@pytest.mark.parametrize("mode", ["strict", "reusable"])
+def test_gc_reclaims_a_run_aborted_after_mergeback_without_a_forced_marker(
+    feature_repo, bare_remote, tmp_path, monkeypatch, mode
+):
+    """An abort the log does not record as forced gets the same check as an orphan.
+
+    ``abort`` refuses without ``--force`` while fix commits are recorded, so the
+    unforced state is reached by dropping the ``aborted`` event. The same edit on a
+    run aborted before merge-back keeps the fixes retained; see
+    ``test_gc_keeps_an_aborted_runs_fix_commits_without_a_forced_abort_marker``.
+    """
+    agent, run_id, _, _ = _merged_back(feature_repo, tmp_path, monkeypatch, mode)
+    agent.run("abort", "--force")
+    _drop_events(feature_repo, run_id, "aborted")
+
+    env = agent.run("gc")
+
+    assert _record(feature_repo, run_id)["state"] == "ABORTED"
+    assert run_id in env["data"]["removed"]
+    assert _retained(env, run_id) == []
