@@ -85,7 +85,8 @@ The mode preserves ignored dependency and build caches.
 The runner belongs to the clone, not to the checkout.
 Runs started from the main checkout and from any linked worktree of the same clone lease the same runner.
 Only one run holds the runner at a time. A `start` that finds the runner held exits 4 (`needs_human`) and names the run that holds it, before it creates a run record.
-If that run is active, wait for it to finish. If it has ended or its source worktree is gone or has moved on, `agentic-preflight gc` releases the runner.
+If that run is active, wait for it to finish. If it has ended or its source worktree is gone or has moved on, run `agentic-preflight gc`, which releases the runner when it holds no work.
+When `gc` lists the run in `data.retained` instead, the runner stays leased; read the reason it gives before you start again.
 Its parent directory is named after the clone's repository directory plus a hash of the Git common directory, and the runner is the `runner` entry inside it.
 Strict-mode worktrees are `<run-id>` entries in the same parent directory.
 Thus, clones with identical names stay separate.
