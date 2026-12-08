@@ -150,3 +150,30 @@ def test_gc_calls_a_live_runs_fixes_unmerged_before_mergeback(
             "fix_commits": [fix],
         }
     ]
+
+
+@MODES
+def test_abort_refuses_when_the_source_branch_dropped_the_landed_fixes(
+    feature_repo, bare_remote, tmp_path, monkeypatch, mode
+):
+    """A source branch reset past the cherry-pick leaves the fix on the validation branch only."""
+    agent, run_id, checkout, fix = _merged_back(feature_repo, tmp_path, monkeypatch, mode)
+    git("reset", "--hard", "HEAD~1", cwd=feature_repo)
+
+    refused = agent.run("abort", expect=ExitCode.NEEDS_CONFIRM)
+
+    assert refused["error"]["code"] == "unmerged_work"
+    assert refused["data"]["fix_commits"] == [fix]
+    assert _record(feature_repo, run_id)["worktree_released"] is False
+    assert git("rev-parse", "HEAD", cwd=checkout) == fix
+
+
+@MODES
+def test_abort_after_mergeback_allows_a_source_branch_that_moved_ahead(
+    feature_repo, bare_remote, tmp_path, monkeypatch, mode
+):
+    agent, _, _, _ = _merged_back(feature_repo, tmp_path, monkeypatch, mode)
+    write(feature_repo, "src/extra.py", "v = 1\n")
+    commit_all(feature_repo, "move the source head")
+
+    assert agent.run("abort")["state"] == "ABORTED"

@@ -102,8 +102,15 @@ def _fix_commits_after_mergeback(session: Session, run: RunDoc) -> tuple[list[st
     the branch or the checkout's ``HEAD`` holds beyond the recorded head counts
     unless it is a landed fix. If merge-back landed nothing, the recorded list
     stands as before. A listing that fails is reported as unreadable history.
+
+    The landed check reads the recorded head, not the source branch. A source
+    branch reset or rewritten since merge-back no longer reaches that head, and
+    the validation branch may then be the only ref that still names a fix, so
+    the recorded list stands in that case too.
     """
     recorded = list(run.fix_commits)
+    if not _source_branch_reaches_head(session, run):
+        return recorded, None
     unlanded = unlanded_after_mergeback(session, run)
     landed = {sha for sha in recorded if sha not in unlanded}
     if not landed:
@@ -113,6 +120,19 @@ def _fix_commits_after_mergeback(session: Session, run: RunDoc) -> tuple[list[st
     except (gitx.GitError, OSError) as exc:
         return _listed_fix_commits(session, run), str(exc) or type(exc).__name__
     return unlanded + [sha for sha in listed if sha not in landed and sha not in unlanded], None
+
+
+def _source_branch_reaches_head(session: Session, run: RunDoc) -> bool:
+    """Whether the run's source branch still contains the recorded head.
+
+    Any failure to read the branch counts as not reaching it.
+    """
+    if not run.branch or not run.head_sha:
+        return False
+    try:
+        return gitx.is_ancestor(session.repo_root, run.head_sha, f"refs/heads/{run.branch}")
+    except (gitx.GitError, OSError):
+        return False
 
 
 def _listed_fix_commits(session: Session, run: RunDoc) -> list[str]:

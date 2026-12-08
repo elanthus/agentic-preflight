@@ -1083,7 +1083,10 @@ After merge-back, a fix commit that merge-back landed on the source branch is no
 unmerged, so a plain `abort` of a `strict` or `reusable` run in `VERIFIED`,
 `AWAITING_PUSH_CONFIRM`, or `PUSHED` does not stop for it. Merge-back landed a fix when
 the run's last `mergeback_ok` event names the recorded head and the fix has a
-patch-equivalent commit in that head's history, the rule `gc` applies. A run whose log
+patch-equivalent commit in that head's history, the rule `gc` applies. Unlike `gc`,
+`abort` also requires the run's source branch to still contain the recorded head: after
+a reset or rewrite that dropped it, the validation branch may be the only ref that names
+a fix, so every recorded fix counts as unmerged. A run whose log
 records no such event, whose history cannot be read, or whose fix reached the source
 branch through a conflict resolved by hand still exits 5. So does any non-empty commit
 the validation branch or the checkout's `HEAD` holds beyond the recorded head and the
