@@ -1129,3 +1129,13 @@ The previous release rejects `[attestation]` as an unknown section. Upgrade ever
 `verify` adds one failure reason, `signature_required`, and `data.signature` adds `required`.
 A check that cannot read the base policy a second time cannot look up the signature, so it fails with `signature_required` whether or not a signature exists.
 Plain `verify SHA` is unchanged.
+
+## Reusable runner lease and published-branch warning
+
+`start` data adds the optional `published_rewrite`: `{"ref": "<remote>/<branch>", "sha": "<SHA>"}`, or `null`.
+It is set only when synchronization rebased the branch, the local remote-tracking ref for the branch exists, the branch descended from that ref before the rebase, and it no longer does.
+The ref is read as it stands and is never fetched, so `null` does not show that the remote has no such branch.
+New events: `published_branch_rewritten`, with the same `ref` and `sha`, and `runner_held`, with `reason` and `leased`, on an orphaned run that keeps its reusable runner.
+In `reusable` mode, a `start` that cannot lease the runner still exits 4 (`needs_human`), but it now stops before it creates a run record, so the envelope has no `run_id`.
+Its `data` holds `worktree_path` and, when the holding run is known, `conflicting_run_id`; `next.command` is `agentic-preflight gc` or `agentic-preflight status --all`.
+The run schema, the note schema, and every digest are unchanged.

@@ -335,6 +335,19 @@
       ],
       "default": null
     },
+    "published_rewrite": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Published Rewrite"
+    },
     "requested_intent": {
       "anyOf": [
         {
