@@ -112,18 +112,32 @@ def _fix_commits_after_mergeback(session: Session, run: RunDoc) -> tuple[list[st
 
     If the run recorded fixes and merge-back provably landed none of them, the
     recorded list stands as before, followed by whatever else the branch holds. A
-    listing that fails is reported as unreadable history.
+    listing that fails, or a merged history Git cannot read, is reported as
+    unreadable history.
     """
     recorded = list(run.fix_commits)
     unlanded = unlanded_after_mergeback(session, run)
     if recorded and len(unlanded) == len(recorded):
-        return _listed_fix_commits(session, run), None
+        return _listed_fix_commits(session, run), _merged_history_error(session, run)
     try:
         listed = [sha for sha in listed_branch_commits(session, run) if sha not in recorded]
         beyond = patch_unlanded(session.repo_root, listed, run.merge_base_sha, run.head_sha)
     except (gitx.GitError, OSError) as exc:
         return _listed_fix_commits(session, run), str(exc) or type(exc).__name__
     return unlanded + beyond, None
+
+
+def _merged_history_error(session: Session, run: RunDoc) -> str | None:
+    """Git's error when the merged history cannot be read, or ``None`` when it can.
+
+    :func:`unlanded_after_mergeback` reports every fix as unlanded both when none
+    landed and when the history is unreadable; a refusal should say which.
+    """
+    try:
+        patch_unlanded(session.repo_root, list(run.fix_commits), run.merge_base_sha, run.head_sha)
+    except (gitx.GitError, OSError) as exc:
+        return str(exc) or type(exc).__name__
+    return None
 
 
 def _listed_fix_commits(session: Session, run: RunDoc) -> list[str]:

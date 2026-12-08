@@ -87,6 +87,7 @@ def test_abort_refuses_when_the_merged_history_cannot_be_read(
     refused = agent.run("abort", expect=ExitCode.NEEDS_CONFIRM)
 
     assert refused["error"]["code"] == "unmerged_work"
+    assert "cannot be read" in refused["error"]["message"]
     assert refused["data"]["fix_commits"] == [fix]
 
 
@@ -201,6 +202,7 @@ def test_a_refusal_for_unlanded_fixes_also_names_a_commit_made_since(
 
     assert refused["error"]["code"] == "unmerged_work"
     assert refused["data"]["fix_commits"] == [fix, later]
+    assert "2 fix commit(s) that were never merged back" in refused["error"]["message"]
 
 
 def test_abort_names_only_the_fix_that_did_not_land(
