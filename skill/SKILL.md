@@ -424,5 +424,7 @@ chooses `--force`. So is a validation worktree holding uncommitted changes or a 
 that `respond` never recorded. A plain `abort` in `strict` or `reusable` mode likewise
 exits 5 with `unmerged_work` while the validation worktree holds uncommitted changes,
 listed in `data.uncommitted_paths`; show them to the user before any `abort --force`.
+Fix commits that merge-back already landed do not stop a plain `abort`; a commit made on
+the validation branch after merge-back does, whether or not the run recorded a fix.
 Run directories remain because they hold stage logs, until `[retention] run_days`
 expires them; report `data.pruned` when it is not empty.

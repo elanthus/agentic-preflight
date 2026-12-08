@@ -1100,6 +1100,23 @@ is not clean; `data.inspection_error` is `null` otherwise. A worktree that no lo
 exists does not stop `abort`. `--force` discards the changes too.
 An `in_place` run never touches the source checkout, so uncommitted changes there do not
 stop `abort`.
+After merge-back, a fix commit that merge-back landed on the source branch is not
+unmerged, so a plain `abort` of a `strict` or `reusable` run in `VERIFIED`,
+`AWAITING_PUSH_CONFIRM`, or `PUSHED` does not stop for it. Merge-back landed a fix when
+the run's last `mergeback_ok` event names the recorded head and the fix has a
+patch-equivalent commit in that head's history, the rule `gc` applies. The check reads
+the recorded head, not the current source branch, so it holds after the branch moves;
+the stage evidence ref that merge-back wrote still reaches the fix. A run whose log
+records no such event, or whose history cannot be read, still exits 5. So does a fix
+that reached the source branch through a conflict resolved by hand, when the resolution
+changed the patch. In those three states `abort` also exits 5, whether or not the run
+recorded a fix, for any non-empty commit the validation branch or the checkout's `HEAD`
+holds beyond the recorded head, unless the commit is a landed fix or has a
+patch-equivalent commit in the recorded head's history; `data.fix_commits` lists them.
+The last exception covers a base that moved before `start`: the base synchronization and
+merge-back each rebase, so the validation branch holds its own copies of the feature
+commits. `abort --force` still lists every recorded fix commit in
+`data.discarded_fix_commits`, landed or not, and no commit made after merge-back.
 In isolated modes, from the end of base synchronization until merge-back, the unmerged
 fix commits include commits on the validation branch that no `respond` or stage
 registered yet, read from both the checkout's `HEAD` and the branch;
@@ -1177,6 +1194,11 @@ a reclaimed run's directory is deleted once its record last changed more than
 `data.pruned` lists the deleted run IDs. Pruned runs leave `data.runs_known`. A run
 whose command is still executing is never pruned, and a deletion that fails is reported
 in `data.retained` with reason `expired run record could not be deleted`.
+A run that is still active is never reclaimed. When it records fix commits,
+`data.retained` lists it with `fix_commits` and reason
+`run still active with unmerged fix commits`, or, in `strict` and `reusable` modes once
+merge-back has landed every one of them,
+`run still active; merge-back landed its fix commits`.
 It marks a nonterminal run `ORPHANED` when its source worktree disappeared, its source
 head moved, or its ownership pointer vanished, but only when no command is executing.
 Orphaning releases ownership; cleanup remains a separate preserve-first decision.

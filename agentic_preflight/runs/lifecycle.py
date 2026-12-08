@@ -45,6 +45,7 @@ from .fix_commits import (
     _branch_only_commits,
     branch_fix_commits,
     listed_branch_commits,
+    patch_unlanded,
     unlanded_after_mergeback,
     unlanded_fix_commits,
 )
@@ -64,6 +65,10 @@ def events(session: Session, *, limit: int | None = None, verify: bool = False) 
     return envelope_for(run, data=data)
 
 
+#: States a run reaches only after merge-back succeeded and before it closes.
+_AFTER_MERGEBACK_STATES = frozenset({State.VERIFIED, State.AWAITING_PUSH_CONFIRM, State.PUSHED})
+
+
 def _abort_fix_commits(
     session: Session, run: RunDoc, *, force: bool
 ) -> tuple[list[str], str | None]:
@@ -76,6 +81,8 @@ def _abort_fix_commits(
     allows, and any failure only narrows the report to the recorded commits.
     """
     if not force:
+        if run.state in _AFTER_MERGEBACK_STATES:
+            return _fix_commits_after_mergeback(session, run)
         try:
             return branch_fix_commits(session, run), None
         except UnreadableFixHistory as exc:
@@ -87,6 +94,51 @@ def _abort_fix_commits(
     with suppress(Exception):  # the report must not block the forced abort
         return branch_fix_commits(session, run), None
     return _listed_fix_commits(session, run), None
+
+
+def _fix_commits_after_mergeback(session: Session, run: RunDoc) -> tuple[list[str], str | None]:
+    """The commits a plain abort protects once merge-back has finished.
+
+    Merge-back cherry-picks the recorded fixes onto the source branch and keeps the
+    list on the record, so a fix that :func:`unlanded_after_mergeback` reports as
+    landed is not at risk. Landing the fixes does not make the rest of the branch
+    disposable: a commit made on it since is still deleted with it, whether or not
+    the run recorded a fix. So every commit the branch or the checkout's ``HEAD``
+    holds beyond the recorded head counts, unless it is a landed fix or has a
+    patch-equivalent commit in the merged history. The second exception covers a
+    base that moved before ``start``: the base synchronization rebases the
+    validation branch and merge-back rebases the source branch, so the two hold
+    different commits for the same changes.
+
+    Fixes that did not land stay listed, followed by whatever else the branch
+    holds under the same rule. A listing that fails, or a merged history Git
+    cannot read, is reported as unreadable history with a plain listing.
+    """
+    recorded = list(run.fix_commits)
+    unlanded = unlanded_after_mergeback(session, run)
+    if recorded and len(unlanded) == len(recorded):
+        error = _merged_history_error(session, run)
+        if error:
+            return _listed_fix_commits(session, run), error
+    try:
+        listed = [sha for sha in listed_branch_commits(session, run) if sha not in recorded]
+        beyond = patch_unlanded(session.repo_root, listed, run.merge_base_sha, run.head_sha)
+    except (gitx.GitError, OSError) as exc:
+        return _listed_fix_commits(session, run), str(exc) or type(exc).__name__
+    return unlanded + beyond, None
+
+
+def _merged_history_error(session: Session, run: RunDoc) -> str | None:
+    """Git's error when the merged history cannot be read, or ``None`` when it can.
+
+    :func:`unlanded_after_mergeback` reports every fix as unlanded both when none
+    landed and when the history is unreadable; a refusal should say which.
+    """
+    try:
+        patch_unlanded(session.repo_root, list(run.fix_commits), run.merge_base_sha, run.head_sha)
+    except (gitx.GitError, OSError) as exc:
+        return str(exc) or type(exc).__name__
+    return None
 
 
 def _listed_fix_commits(session: Session, run: RunDoc) -> list[str]:
@@ -361,9 +413,11 @@ def _collect_run(
     if not terminal:
         retained = None
         if run.fix_commits:
+            # Merge-back keeps the list on the record after it lands the fixes.
+            landed = not is_in_place(run) and not unlanded_after_mergeback(session, run)
             retained = {
                 "run_id": run_id,
-                "reason": "run still active with unmerged fix commits",
+                "reason": ACTIVE_LANDED_FIXES if landed else ACTIVE_UNMERGED_FIXES,
                 "fix_commits": run.fix_commits,
             }
         return False, retained, False
@@ -405,6 +459,8 @@ def _collect_run(
     return True, None, False
 
 
+ACTIVE_UNMERGED_FIXES = "run still active with unmerged fix commits"
+ACTIVE_LANDED_FIXES = "run still active; merge-back landed its fix commits"
 LOCKED_WORKTREE = "validation worktree is locked"
 LOCKED_WORKTREE_INSTRUCTION = (
     "A validation worktree is locked with `git worktree lock`, so it was retained; "
