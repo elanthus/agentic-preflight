@@ -275,8 +275,9 @@ def test_abort_of_a_run_without_fixes_needs_no_force_after_mergeback(
 
 
 @MODES
+@pytest.mark.parametrize("landed", [True, False])
 def test_abort_after_mergeback_ignores_commits_the_two_rebases_duplicated(
-    feature_repo, bare_remote, tmp_path, monkeypatch, mode
+    feature_repo, bare_remote, tmp_path, monkeypatch, mode, landed
 ):
     """A base that moved before ``start`` gives each branch its own rebased commits.
 
@@ -299,6 +300,11 @@ def test_abort_after_mergeback_ignores_commits_the_two_rebases_duplicated(
     beyond = git("rev-list", f"{head}..HEAD", cwd=checkout).split()
     assert fix in beyond
     assert len(beyond) == 2
+    if not landed:
+        _drop_events(feature_repo, run_id, "mergeback_ok")
+        refused = agent.run("abort", expect=ExitCode.NEEDS_CONFIRM)
+        assert refused["data"]["fix_commits"] == [fix]
+        return
 
     assert agent.run("abort")["state"] == "ABORTED"
 

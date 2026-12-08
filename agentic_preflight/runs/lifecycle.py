@@ -110,15 +110,16 @@ def _fix_commits_after_mergeback(session: Session, run: RunDoc) -> tuple[list[st
     validation branch and merge-back rebases the source branch, so the two hold
     different commits for the same changes.
 
-    If the run recorded fixes and merge-back provably landed none of them, the
-    recorded list stands as before, followed by whatever else the branch holds. A
-    listing that fails, or a merged history Git cannot read, is reported as
-    unreadable history.
+    Fixes that did not land stay listed, followed by whatever else the branch
+    holds under the same rule. A listing that fails, or a merged history Git
+    cannot read, is reported as unreadable history with a plain listing.
     """
     recorded = list(run.fix_commits)
     unlanded = unlanded_after_mergeback(session, run)
     if recorded and len(unlanded) == len(recorded):
-        return _listed_fix_commits(session, run), _merged_history_error(session, run)
+        error = _merged_history_error(session, run)
+        if error:
+            return _listed_fix_commits(session, run), error
     try:
         listed = [sha for sha in listed_branch_commits(session, run) if sha not in recorded]
         beyond = patch_unlanded(session.repo_root, listed, run.merge_base_sha, run.head_sha)
