@@ -1083,15 +1083,19 @@ After merge-back, a fix commit that merge-back landed on the source branch is no
 unmerged, so a plain `abort` of a `strict` or `reusable` run in `VERIFIED`,
 `AWAITING_PUSH_CONFIRM`, or `PUSHED` does not stop for it. Merge-back landed a fix when
 the run's last `mergeback_ok` event names the recorded head and the fix has a
-patch-equivalent commit in that head's history, the rule `gc` applies. Unlike `gc`,
-`abort` also requires the run's source branch to still contain the recorded head: after
-a reset or rewrite that dropped it, the validation branch may be the only ref that names
-a fix, so every recorded fix counts as unmerged. A run whose log
-records no such event, whose history cannot be read, or whose fix reached the source
-branch through a conflict resolved by hand still exits 5. So does any non-empty commit
-the validation branch or the checkout's `HEAD` holds beyond the recorded head and the
-landed fixes, listed in `data.fix_commits`. `abort --force` still lists every recorded
-fix commit in `data.discarded_fix_commits`, landed or not.
+patch-equivalent commit in that head's history, the rule `gc` applies. The check reads
+the recorded head, not the current source branch, so it holds after the branch moves;
+the stage evidence ref that merge-back wrote still reaches the fix. A run whose log
+records no such event, or whose history cannot be read, still exits 5. So does a fix
+that reached the source branch through a conflict resolved by hand, when the resolution
+changed the patch. In those three states `abort` also exits 5, whether or not the run
+recorded a fix, for any non-empty commit the validation branch or the checkout's `HEAD`
+holds beyond the recorded head, unless the commit is a landed fix or has a
+patch-equivalent commit in the recorded head's history; `data.fix_commits` lists them.
+The last exception covers a base that moved before `start`: the base synchronization and
+merge-back each rebase, so the validation branch holds its own copies of the feature
+commits. `abort --force` still lists every recorded fix commit in
+`data.discarded_fix_commits`, landed or not, and no commit made after merge-back.
 In isolated modes, from the end of base synchronization until merge-back, the unmerged
 fix commits include commits on the validation branch that no `respond` or stage
 registered yet, read from both the checkout's `HEAD` and the branch;

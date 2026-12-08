@@ -41,11 +41,11 @@ from ._session import (
     worktree_mode,
 )
 from .fix_commits import (
-    _UNREGISTERED_STATES,
     UnreadableFixHistory,
     _branch_only_commits,
     branch_fix_commits,
     listed_branch_commits,
+    patch_unlanded,
     unlanded_after_mergeback,
     unlanded_fix_commits,
 )
@@ -65,6 +65,10 @@ def events(session: Session, *, limit: int | None = None, verify: bool = False) 
     return envelope_for(run, data=data)
 
 
+#: States a run reaches only after merge-back succeeded and before it closes.
+_AFTER_MERGEBACK_STATES = frozenset({State.VERIFIED, State.AWAITING_PUSH_CONFIRM, State.PUSHED})
+
+
 def _abort_fix_commits(
     session: Session, run: RunDoc, *, force: bool
 ) -> tuple[list[str], str | None]:
@@ -77,7 +81,7 @@ def _abort_fix_commits(
     allows, and any failure only narrows the report to the recorded commits.
     """
     if not force:
-        if run.fix_commits and run.state not in _UNREGISTERED_STATES:
+        if run.state in _AFTER_MERGEBACK_STATES:
             return _fix_commits_after_mergeback(session, run)
         try:
             return branch_fix_commits(session, run), None
@@ -93,47 +97,33 @@ def _abort_fix_commits(
 
 
 def _fix_commits_after_mergeback(session: Session, run: RunDoc) -> tuple[list[str], str | None]:
-    """The commits a plain abort protects once the run is past its validation stages.
+    """The commits a plain abort protects once merge-back has finished.
 
     Merge-back cherry-picks the recorded fixes onto the source branch and keeps the
     list on the record, so a fix that :func:`unlanded_after_mergeback` reports as
     landed is not at risk. Landing the fixes does not make the rest of the branch
-    disposable: a commit made on it since is still deleted with it, so every commit
-    the branch or the checkout's ``HEAD`` holds beyond the recorded head counts
-    unless it is a landed fix. If merge-back landed nothing, the recorded list
-    stands as before. A listing that fails is reported as unreadable history.
+    disposable: a commit made on it since is still deleted with it, whether or not
+    the run recorded a fix. So every commit the branch or the checkout's ``HEAD``
+    holds beyond the recorded head counts, unless it is a landed fix or has a
+    patch-equivalent commit in the merged history. The second exception covers a
+    base that moved before ``start``: the base synchronization rebases the
+    validation branch and merge-back rebases the source branch, so the two hold
+    different commits for the same changes.
 
-    The landed check reads the recorded head, not the source branch. A source
-    branch reset or rewritten since merge-back no longer reaches that head, and
-    the validation branch may then be the only ref that still names a fix, so
-    the recorded list stands in that case too.
+    If the run recorded fixes and merge-back provably landed none of them, the
+    recorded list stands as before, followed by whatever else the branch holds. A
+    listing that fails is reported as unreadable history.
     """
     recorded = list(run.fix_commits)
-    if not _source_branch_reaches_head(session, run):
-        # Still name what the branch holds beyond the recorded fixes.
-        return _listed_fix_commits(session, run), None
     unlanded = unlanded_after_mergeback(session, run)
-    landed = {sha for sha in recorded if sha not in unlanded}
-    if not landed:
+    if recorded and len(unlanded) == len(recorded):
         return _listed_fix_commits(session, run), None
     try:
-        listed = listed_branch_commits(session, run)
+        listed = [sha for sha in listed_branch_commits(session, run) if sha not in recorded]
+        beyond = patch_unlanded(session.repo_root, listed, run.merge_base_sha, run.head_sha)
     except (gitx.GitError, OSError) as exc:
         return _listed_fix_commits(session, run), str(exc) or type(exc).__name__
-    return unlanded + [sha for sha in listed if sha not in landed and sha not in unlanded], None
-
-
-def _source_branch_reaches_head(session: Session, run: RunDoc) -> bool:
-    """Whether the run's source branch still contains the recorded head.
-
-    Any failure to read the branch counts as not reaching it.
-    """
-    if not run.branch or not run.head_sha:
-        return False
-    try:
-        return gitx.is_ancestor(session.repo_root, run.head_sha, f"refs/heads/{run.branch}")
-    except (gitx.GitError, OSError):
-        return False
+    return unlanded + beyond, None
 
 
 def _listed_fix_commits(session: Session, run: RunDoc) -> list[str]:
