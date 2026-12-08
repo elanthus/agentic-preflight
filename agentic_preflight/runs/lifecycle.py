@@ -110,11 +110,12 @@ def _fix_commits_after_mergeback(session: Session, run: RunDoc) -> tuple[list[st
     """
     recorded = list(run.fix_commits)
     if not _source_branch_reaches_head(session, run):
-        return recorded, None
+        # Still name what the branch holds beyond the recorded fixes.
+        return _listed_fix_commits(session, run), None
     unlanded = unlanded_after_mergeback(session, run)
     landed = {sha for sha in recorded if sha not in unlanded}
     if not landed:
-        return recorded, None
+        return _listed_fix_commits(session, run), None
     try:
         listed = listed_branch_commits(session, run)
     except (gitx.GitError, OSError) as exc:

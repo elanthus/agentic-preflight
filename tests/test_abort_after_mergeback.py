@@ -177,3 +177,18 @@ def test_abort_after_mergeback_allows_a_source_branch_that_moved_ahead(
     commit_all(feature_repo, "move the source head")
 
     assert agent.run("abort")["state"] == "ABORTED"
+
+
+@MODES
+def test_a_refusal_for_dropped_fixes_also_names_a_commit_made_since(
+    feature_repo, bare_remote, tmp_path, monkeypatch, mode
+):
+    agent, _, checkout, fix = _merged_back(feature_repo, tmp_path, monkeypatch, mode)
+    write(checkout, "src/later.py", "v = 2\n")
+    later = commit_all(checkout, "work nothing recorded")
+    git("reset", "--hard", "HEAD~1", cwd=feature_repo)
+
+    refused = agent.run("abort", expect=ExitCode.NEEDS_CONFIRM)
+
+    assert refused["error"]["code"] == "unmerged_work"
+    assert refused["data"]["fix_commits"] == [fix, later]
