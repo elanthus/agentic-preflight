@@ -104,8 +104,11 @@ def _fix_commits_after_mergeback(session: Session, run: RunDoc) -> tuple[list[st
     landed is not at risk. Landing the fixes does not make the rest of the branch
     disposable: a commit made on it since is still deleted with it, whether or not
     the run recorded a fix. So every commit the branch or the checkout's ``HEAD``
-    holds beyond the recorded head counts, unless it is a landed fix or has a
-    patch-equivalent commit in the merged history. The second exception covers a
+    holds beyond the recorded head counts, unless it is a landed fix or a copy: a
+    commit below a recorded fix that has a patch-equivalent commit in the merged
+    history. Only a commit below a fix can be a copy, because a commit above one
+    was made after merge-back and may repeat the patch of an older commit, as a
+    new revert repeats an older one. The copy exception covers a
     base that moved before ``start``: the base synchronization rebases the
     validation branch and merge-back rebases the source branch, so the two hold
     different commits for the same changes.
@@ -122,10 +125,23 @@ def _fix_commits_after_mergeback(session: Session, run: RunDoc) -> tuple[list[st
             return _listed_fix_commits(session, run), error
     try:
         listed = [sha for sha in listed_branch_commits(session, run) if sha not in recorded]
-        beyond = patch_unlanded(session.repo_root, listed, run.merge_base_sha, run.head_sha)
+        # Only a commit below a recorded fix can be a copy the base synchronization
+        # made. A commit above them was made after merge-back, and a patch-equivalent
+        # commit in the merged history proves nothing about it: a new revert matches
+        # an older revert of the same change.
+        copies = [sha for sha in listed if _below_a_fix(session, sha, recorded)]
+        new_work = [sha for sha in listed if sha not in copies]
+        beyond = new_work + patch_unlanded(
+            session.repo_root, copies, run.merge_base_sha, run.head_sha
+        )
     except (gitx.GitError, OSError) as exc:
         return _listed_fix_commits(session, run), str(exc) or type(exc).__name__
     return unlanded + beyond, None
+
+
+def _below_a_fix(session: Session, sha: str, fixes: list[str]) -> bool:
+    """Whether ``sha`` is an ancestor of one of the recorded fix commits."""
+    return any(gitx.is_ancestor(session.repo_root, sha, fix) for fix in fixes)
 
 
 def _merged_history_error(session: Session, run: RunDoc) -> str | None:

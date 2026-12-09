@@ -109,6 +109,36 @@ def test_abort_after_mergeback_refuses_for_a_commit_made_since(
 
 
 @MODES
+def test_abort_after_mergeback_refuses_for_a_revert_an_older_revert_repeats(
+    feature_repo, bare_remote, tmp_path, monkeypatch, mode
+):
+    """A commit made since is not a copy because an older commit has the same patch.
+
+    The feature history makes the change the fix makes again and reverts it. After
+    merge-back a new commit reverts the fix, which repeats the older revert's
+    patch. The source branch still holds the fix, so that revert exists nowhere
+    else and releasing the validation branch would lose it.
+    """
+    greeting = "def greet(name, loud=False):\n    return 'HI' if loud else f'hi {name}'\n"
+    app = feature_repo / "src" / "app.py"
+    original = app.read_text()
+    write(feature_repo, "src/app.py", greeting)
+    earlier = commit_all(feature_repo, "make the change")
+    git("revert", "--no-edit", earlier, cwd=feature_repo)
+    assert app.read_text() == original
+    agent, run_id, checkout, fix = _merged_back(feature_repo, tmp_path, monkeypatch, mode)
+    git("revert", "--no-edit", fix, cwd=checkout)
+    revert = git("rev-parse", "HEAD", cwd=checkout)
+
+    refused = agent.run("abort", expect=ExitCode.NEEDS_CONFIRM)
+
+    assert refused["error"]["code"] == "unmerged_work"
+    assert refused["data"]["fix_commits"] == [revert]
+    assert _record(feature_repo, run_id)["worktree_released"] is False
+    assert git("rev-parse", "HEAD", cwd=checkout) == revert
+
+
+@MODES
 def test_abort_after_mergeback_refuses_for_uncommitted_changes(
     feature_repo, bare_remote, tmp_path, monkeypatch, mode
 ):
