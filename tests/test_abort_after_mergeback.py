@@ -8,6 +8,7 @@ must still refuse for everything releasing the validation checkout would lose.
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -310,7 +311,7 @@ def test_abort_of_a_run_without_fixes_needs_no_force_after_a_moved_base(
     commit_all(feature_repo, "move the base")
     git("push", "origin", "main", cwd=feature_repo)
     git("switch", "feature/x", cwd=feature_repo)
-    monkeypatch.setitem(globals(), "_configure", lambda repo, mode: None)
+    monkeypatch.setattr(sys.modules[__name__], "_configure", lambda repo, mode: None)
     agent, run_id, checkout = _verified_without_fixes(feature_repo, tmp_path, mode)
     head = _record(feature_repo, run_id)["head_sha"]
     assert git("rev-list", f"{head}..HEAD", cwd=checkout) == ""
