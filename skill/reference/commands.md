@@ -1111,11 +1111,13 @@ records no such event, or whose history cannot be read, still exits 5. So does a
 that reached the source branch through a conflict resolved by hand, when the resolution
 changed the patch. In those three states `abort` also exits 5, whether or not the run
 recorded a fix, for any non-empty commit the validation branch or the checkout's `HEAD`
-holds beyond the recorded head, unless the commit is a landed fix or has a
-patch-equivalent commit in the recorded head's history; `data.fix_commits` lists them.
-The last exception covers a base that moved before `start`: the base synchronization and
-merge-back each rebase, so the validation branch holds its own copies of the feature
-commits. `abort --force` still lists every recorded fix commit in
+holds beyond the recorded head, unless the commit is a landed fix or lies below a
+recorded fix and has a patch-equivalent commit in the recorded head's history;
+`data.fix_commits` lists them. The last exception covers a base that moved before
+`start`: the base synchronization and merge-back each rebase, so the validation branch
+holds its own copies of the feature commits. Only a commit below a recorded fix counts as
+such a copy, because a commit above one was made after merge-back and may repeat an older
+commit's patch, as a new revert repeats an older revert. `abort --force` still lists every recorded fix commit in
 `data.discarded_fix_commits`, landed or not, and no commit made after merge-back.
 In isolated modes, from the end of base synchronization until merge-back, the unmerged
 fix commits include commits on the validation branch that no `respond` or stage

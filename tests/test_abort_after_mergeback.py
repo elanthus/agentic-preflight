@@ -296,6 +296,29 @@ def test_abort_of_a_run_without_fixes_refuses_for_a_commit_made_after_mergeback(
 
 
 @MODES
+def test_abort_of_a_run_without_fixes_needs_no_force_after_a_moved_base(
+    feature_repo, bare_remote, tmp_path, monkeypatch, mode
+):
+    """Without a recorded fix merge-back leaves no rebase copy beyond the recorded head.
+
+    Only a commit below a recorded fix is exempt as a copy, so this pins that a run
+    without fixes does not need that exemption after a moved base.
+    """
+    _configure(feature_repo, mode)
+    git("switch", "main", cwd=feature_repo)
+    write(feature_repo, "docs/base.md", "the base moved\n")
+    commit_all(feature_repo, "move the base")
+    git("push", "origin", "main", cwd=feature_repo)
+    git("switch", "feature/x", cwd=feature_repo)
+    monkeypatch.setitem(globals(), "_configure", lambda repo, mode: None)
+    agent, run_id, checkout = _verified_without_fixes(feature_repo, tmp_path, mode)
+    head = _record(feature_repo, run_id)["head_sha"]
+    assert git("rev-list", f"{head}..HEAD", cwd=checkout) == ""
+
+    assert agent.run("abort")["state"] == "ABORTED"
+
+
+@MODES
 def test_abort_of_a_run_without_fixes_needs_no_force_after_mergeback(
     feature_repo, bare_remote, tmp_path, mode
 ):
