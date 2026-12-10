@@ -128,11 +128,18 @@ A nonterminal run with a `pending-update.json` journal, which only a release bef
 loads it exit 3 (`run_record_unreadable`), `status` reports the record as unreadable, and
 the record, journal, ownership, and user work stay as they are. Only 0.7.0 through 0.8.1
 can retire such a run. Completed history and runs without a journal are unaffected.
-A moved source head orphans the stale run without deleting its evidence or fixes and then
-starts fresh. In `reusable` mode, an orphaned run with no fix commits releases its runner
-at once, so the fresh run can lease it, but only when the runner is clean, its `HEAD` is
-the reviewed head or a commit with the same tree, and its validation branch holds nothing
-beyond that `HEAD`. Merge-back rebases the source branch separately from the runner, so
+A moved source head orphans the stale run without deleting its evidence or any fix that
+merge-back has not landed, and then starts fresh. In `reusable` mode, an orphaned run releases its runner at once, so the
+fresh run can lease it, when it recorded no fix commits or merge-back already landed
+every one of them. Merge-back landed them when the run's last `mergeback_ok` event names
+the recorded head and each fix has a patch-equivalent commit in that head's history, the
+rule `gc` applies. A run orphaned before merge-back keeps its runner. The runner must also
+be clean, its `HEAD` must be the reviewed head or a commit with the same tree, and its
+validation branch must hold nothing beyond that `HEAD` and the recorded fixes. A runner
+whose `HEAD` is its branch tip passes that last check on the tree alone, as in `gc`: after
+merge-back the tip never descends from the recorded head, and the release keeps the
+tree's content on the source branch but not the tip's own commits.
+Merge-back rebases the source branch separately from the runner, so
 after it the two are different commits with one tree, and the runner is still released.
 Releasing deletes the branch, so a runner detached while its branch holds a commit, no
 longer descends from the reviewed head, holds a merge commit, or cannot be read is put
@@ -1093,6 +1100,25 @@ is not clean; `data.inspection_error` is `null` otherwise. A worktree that no lo
 exists does not stop `abort`. `--force` discards the changes too.
 An `in_place` run never touches the source checkout, so uncommitted changes there do not
 stop `abort`.
+After merge-back, a fix commit that merge-back landed on the source branch is not
+unmerged, so a plain `abort` of a `strict` or `reusable` run in `VERIFIED`,
+`AWAITING_PUSH_CONFIRM`, or `PUSHED` does not stop for it. Merge-back landed a fix when
+the run's last `mergeback_ok` event names the recorded head and the fix has a
+patch-equivalent commit in that head's history, the rule `gc` applies. The check reads
+the recorded head, not the current source branch, so it holds after the branch moves;
+the stage evidence ref that merge-back wrote still reaches the fix. A run whose log
+records no such event, or whose history cannot be read, still exits 5. So does a fix
+that reached the source branch through a conflict resolved by hand, when the resolution
+changed the patch. In those three states `abort` also exits 5, whether or not the run
+recorded a fix, for any non-empty commit the validation branch or the checkout's `HEAD`
+holds beyond the recorded head, unless the commit is a landed fix or lies below a
+recorded fix and has a patch-equivalent commit in the recorded head's history;
+`data.fix_commits` lists them. The last exception covers a base that moved before
+`start`: the base synchronization and merge-back each rebase, so the validation branch
+holds its own copies of the feature commits. Only a commit below a recorded fix counts as
+such a copy, because a commit above one was made after merge-back and may repeat an older
+commit's patch, as a new revert repeats an older revert. `abort --force` still lists every recorded fix commit in
+`data.discarded_fix_commits`, landed or not, and no commit made after merge-back.
 In isolated modes, from the end of base synchronization until merge-back, the unmerged
 fix commits include commits on the validation branch that no `respond` or stage
 registered yet, read from both the checkout's `HEAD` and the branch;
@@ -1141,7 +1167,12 @@ Reconciles run directories, git worktrees, and `ap/*` branches. For a terminal r
 each fix commit is compared by stable patch ID with commits in that run's
 post-merge-back history. Patch-equivalent cherry-picks are safe to reclaim; anything
 with no equivalent remains reported as unmerged and is never removed without
-`--force`. Before it releases a `strict` or `reusable` validation worktree, `gc`
+`--force`. A `DONE` run always has that history. An `ORPHANED` run, or one aborted
+without `--force`, has it only when the last `mergeback_ok` event in its log names the
+recorded head; a run closed before merge-back, or whose event log cannot be read, keeps
+every fix commit reported as unmerged. When the history cannot be read, every fix
+commit is reported as unmerged too. So is a fix that reached the source branch through
+a conflict resolved by hand, which has no patch-equivalent commit. Before it releases a `strict` or `reusable` validation worktree, `gc`
 also requires a checkout that is clean apart from copied files and whose `HEAD` is the
 recorded head, a recorded fix, or a commit with the tree of the recorded head or
 the last recorded fix, and whose validation branch holds no commit after the recorded
@@ -1165,6 +1196,11 @@ a reclaimed run's directory is deleted once its record last changed more than
 `data.pruned` lists the deleted run IDs. Pruned runs leave `data.runs_known`. A run
 whose command is still executing is never pruned, and a deletion that fails is reported
 in `data.retained` with reason `expired run record could not be deleted`.
+A run that is still active is never reclaimed. When it records fix commits,
+`data.retained` lists it with `fix_commits` and reason
+`run still active with unmerged fix commits`, or, in `strict` and `reusable` modes once
+merge-back has landed every one of them,
+`run still active; merge-back landed its fix commits`.
 It marks a nonterminal run `ORPHANED` when its source worktree disappeared, its source
 head moved, or its ownership pointer vanished, but only when no command is executing.
 Orphaning releases ownership; cleanup remains a separate preserve-first decision.

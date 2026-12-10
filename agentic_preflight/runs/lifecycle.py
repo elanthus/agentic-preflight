@@ -46,6 +46,8 @@ from .fix_commits import (
     branch_fix_commits,
     listed_branch_commits,
     patch_unlanded,
+    unlanded_after_mergeback,
+    unlanded_fix_commits,
 )
 
 
@@ -63,6 +65,10 @@ def events(session: Session, *, limit: int | None = None, verify: bool = False) 
     return envelope_for(run, data=data)
 
 
+#: States a run reaches only after merge-back succeeded and before it closes.
+_AFTER_MERGEBACK_STATES = frozenset({State.VERIFIED, State.AWAITING_PUSH_CONFIRM, State.PUSHED})
+
+
 def _abort_fix_commits(
     session: Session, run: RunDoc, *, force: bool
 ) -> tuple[list[str], str | None]:
@@ -75,6 +81,8 @@ def _abort_fix_commits(
     allows, and any failure only narrows the report to the recorded commits.
     """
     if not force:
+        if run.state in _AFTER_MERGEBACK_STATES:
+            return _fix_commits_after_mergeback(session, run)
         try:
             return branch_fix_commits(session, run), None
         except UnreadableFixHistory as exc:
@@ -86,6 +94,67 @@ def _abort_fix_commits(
     with suppress(Exception):  # the report must not block the forced abort
         return branch_fix_commits(session, run), None
     return _listed_fix_commits(session, run), None
+
+
+def _fix_commits_after_mergeback(session: Session, run: RunDoc) -> tuple[list[str], str | None]:
+    """The commits a plain abort protects once merge-back has finished.
+
+    Merge-back cherry-picks the recorded fixes onto the source branch and keeps the
+    list on the record, so a fix that :func:`unlanded_after_mergeback` reports as
+    landed is not at risk. Landing the fixes does not make the rest of the branch
+    disposable: a commit made on it since is still deleted with it, whether or not
+    the run recorded a fix. So every commit the branch or the checkout's ``HEAD``
+    holds beyond the recorded head counts, unless it is a landed fix or a copy: a
+    commit below a recorded fix that has a patch-equivalent commit in the merged
+    history. Only a commit below a fix can be a copy, because a commit above one
+    was made after merge-back and may repeat the patch of an older commit, as a
+    new revert repeats an older one. The copy exception covers a
+    base that moved before ``start``: the base synchronization rebases the
+    validation branch and merge-back rebases the source branch, so the two hold
+    different commits for the same changes.
+
+    Fixes that did not land stay listed, followed by whatever else the branch
+    holds under the same rule. A listing that fails, or a merged history Git
+    cannot read, is reported as unreadable history with a plain listing.
+    """
+    recorded = list(run.fix_commits)
+    unlanded = unlanded_after_mergeback(session, run)
+    if recorded and len(unlanded) == len(recorded):
+        error = _merged_history_error(session, run)
+        if error:
+            return _listed_fix_commits(session, run), error
+    try:
+        listed = [sha for sha in listed_branch_commits(session, run) if sha not in recorded]
+        # Only a commit below a recorded fix can be a copy the base synchronization
+        # made. A commit above them was made after merge-back, and a patch-equivalent
+        # commit in the merged history proves nothing about it: a new revert matches
+        # an older revert of the same change.
+        copies = [sha for sha in listed if _below_a_fix(session, sha, recorded)]
+        new_work = [sha for sha in listed if sha not in copies]
+        beyond = new_work + patch_unlanded(
+            session.repo_root, copies, run.merge_base_sha, run.head_sha
+        )
+    except (gitx.GitError, OSError) as exc:
+        return _listed_fix_commits(session, run), str(exc) or type(exc).__name__
+    return unlanded + beyond, None
+
+
+def _below_a_fix(session: Session, sha: str, fixes: list[str]) -> bool:
+    """Whether ``sha`` is an ancestor of one of the recorded fix commits."""
+    return any(gitx.is_ancestor(session.repo_root, sha, fix) for fix in fixes)
+
+
+def _merged_history_error(session: Session, run: RunDoc) -> str | None:
+    """Git's error when the merged history cannot be read, or ``None`` when it can.
+
+    :func:`unlanded_after_mergeback` reports every fix as unlanded both when none
+    landed and when the history is unreadable; a refusal should say which.
+    """
+    try:
+        patch_unlanded(session.repo_root, list(run.fix_commits), run.merge_base_sha, run.head_sha)
+    except (gitx.GitError, OSError) as exc:
+        return str(exc) or type(exc).__name__
+    return None
 
 
 def _listed_fix_commits(session: Session, run: RunDoc) -> list[str]:
@@ -360,9 +429,11 @@ def _collect_run(
     if not terminal:
         retained = None
         if run.fix_commits:
+            # Merge-back keeps the list on the record after it lands the fixes.
+            landed = not is_in_place(run) and not unlanded_after_mergeback(session, run)
             retained = {
                 "run_id": run_id,
-                "reason": "run still active with unmerged fix commits",
+                "reason": ACTIVE_LANDED_FIXES if landed else ACTIVE_UNMERGED_FIXES,
                 "fix_commits": run.fix_commits,
             }
         return False, retained, False
@@ -404,6 +475,8 @@ def _collect_run(
     return True, None, False
 
 
+ACTIVE_UNMERGED_FIXES = "run still active with unmerged fix commits"
+ACTIVE_LANDED_FIXES = "run still active; merge-back landed its fix commits"
 LOCKED_WORKTREE = "validation worktree is locked"
 LOCKED_WORKTREE_INSTRUCTION = (
     "A validation worktree is locked with `git worktree lock`, so it was retained; "
@@ -417,10 +490,11 @@ def _unlanded_terminal_fixes(session: Session, run: RunDoc) -> list[str]:
     if not run.fix_commits or is_in_place(run):
         return []
     if run.state is State.DONE:
-        return _unlanded_fix_commits(session.repo_root, run)
+        return unlanded_fix_commits(session.repo_root, run)
     if _fix_commits_discarded(session.store, run):
         return []
-    return list(run.fix_commits)
+    # Orphaned, or aborted without --force: merge-back may already have landed them.
+    return unlanded_after_mergeback(session, run)
 
 
 def _fix_commits_discarded(store: Store, run: RunDoc) -> bool:
@@ -818,21 +892,6 @@ def _reclaim_released_runners(
         if removed.returncode == 0:
             reclaimed.append(str(runner))
     return reclaimed
-
-
-def _unlanded_fix_commits(repo: Path, run: RunDoc) -> list[str]:
-    """Return fixes with no patch-equivalent commit in merged run history.
-
-    Mergeback cherry-picks, so source SHA ancestry cannot prove that a fix
-    landed. The run's post-mergeback ``head_sha`` is durable even after its
-    branch moves; compare stable patch IDs within that reviewed history.
-    """
-    try:
-        return patch_unlanded(repo, list(run.fix_commits), run.merge_base_sha, run.head_sha)
-    except gitx.GitError:
-        # Missing or corrupt history is not permission to destroy the only
-        # remaining ref to a fix. Report it as unmerged and require --force.
-        return list(run.fix_commits)
 
 
 def _hook_status(repo: Path) -> HookStatus:

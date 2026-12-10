@@ -35,6 +35,11 @@ Saved configuration snapshots ignore keys that a later release removed. Those ke
 For readable nonterminal runs, `gc` can mark a run orphaned when its source worktree or lease disappears, or when its source head moves after startup.
 It does not orphan a run while a run command is still executing.
 It keeps isolated resources that contain unmerged fixes unless you use `--force`.
+Fixes that merge-back already landed are not unmerged, so `gc` reclaims a run orphaned after merge-back.
+Merge-back landed them when the run's last `mergeback_ok` event names the recorded head and each fix has a patch-equivalent commit in that head's history.
+The check reads the recorded head, not the current source branch, so it holds after the branch moves.
+A fix that reached the source branch through a conflict someone resolved by hand has no patch-equivalent commit and stays reported as unmerged.
+A run orphaned before merge-back keeps its fixes and its validation checkout.
 A run that `abort --force` ended has already discarded its fixes, so `gc` reclaims it.
 It also keeps a validation worktree that has uncommitted changes, or whose `HEAD` is neither the recorded head, a recorded fix, nor a commit with the tree of the recorded head or the last recorded fix, unless you use `--force`.
 In-place source commits stay intact.
@@ -49,7 +54,9 @@ When the mode cannot be determined, for example because the record cannot be rea
 
 A repeated `start` with the same head, intent, base, and effective configuration resumes the matching run.
 If the source head moved, `start` marks the old run `ORPHANED` and continues.
-It does not delete the old run's evidence, validation worktree, or fix commits.
+It does not delete the old run's evidence or any fix commit that merge-back has not landed.
+In `strict` mode the old run's validation worktree stays until `gc`.
+In `reusable` mode `start` releases the old run's runner, and deletes its `ap/<run_id>` branch, when the run recorded no fix commits or merge-back already landed them all; otherwise the runner stays leased until `gc`.
 A different intent on the same unchanged head is ambiguous. It requires `start --replace`.
 Replacement has the same preserve-first behavior.
 No run expires because it is old.

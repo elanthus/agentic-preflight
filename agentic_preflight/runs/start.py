@@ -59,7 +59,11 @@ from ._session import (
     worktree_identity,
     worktree_mode,
 )
-from .fix_commits import UnreadableFixHistory, _branch_only_commits
+from .fix_commits import (
+    UnreadableFixHistory,
+    _branch_only_commits,
+    unlanded_after_mergeback,
+)
 
 # Lower-case harness names. Integration ids are accepted as aliases, so
 # `--client claude` (the `integrations install` name) records `claude-code`.
@@ -139,11 +143,12 @@ def _release_idle_runner(session: Session, run: RunDoc) -> None:
     """Free an orphaned run's reusable runner when it provably holds no work.
 
     Releasing resets and cleans the checkout and deletes its branch, so it
-    happens only when no fix commits were recorded, the runner is clean, its
-    HEAD is the reviewed head or a commit with the same tree, and its validation
-    branch holds nothing beyond that HEAD. Merge-back rebases the source branch
-    on its own, so after it the reviewed head and the runner's HEAD are different
-    commits with one tree; `gc` accepts the same. Otherwise the runner stays
+    happens only when the run recorded no fix commits or merge-back already landed
+    every one of them, the runner is clean, its HEAD is the reviewed head or a
+    commit with the same tree, and its validation branch holds nothing beyond that
+    HEAD and the recorded fixes. Merge-back rebases the source branch on its own,
+    so after it the reviewed head and the runner's HEAD are different commits with
+    one tree; `gc` accepts the same. Otherwise the runner stays
     leased for ``gc`` and a ``runner_held`` event records why; a failed release
     records ``runner_release_failed``. A runner held because its branch holds
     commits, or a branch history that cannot be read, is detached; it is put
@@ -159,7 +164,7 @@ def _release_idle_runner(session: Session, run: RunDoc) -> None:
         # since. On that run's branch it is no longer this run's to release or hold.
         if gitx.current_branch_or_none(path) not in ("HEAD", run.worktree_branch):
             return
-        reason = _runner_hold_reason(run, path)
+        reason = _runner_hold_reason(session, run, path)
         if reason is None:
             release_run_worktree(session, run)
             with session.store.transaction(run.run_id) as doc:
@@ -198,10 +203,10 @@ _HOLD_BRANCH_COMMITS = "validation branch holds commits the runner's HEAD does n
 _HOLD_BRANCH_UNREADABLE = "validation branch history could not be read"
 
 
-def _runner_hold_reason(run: RunDoc, path: str) -> str | None:
+def _runner_hold_reason(session: Session, run: RunDoc, path: str) -> str | None:
     """Why an orphaned run's runner must stay leased, or ``None`` when it holds no work."""
-    if run.fix_commits:
-        return "run recorded fix commits"
+    if unlanded_after_mergeback(session, run):
+        return "run recorded fix commits that merge-back did not land"
     if not gitx.is_clean(path):
         return "runner has uncommitted changes"
     head = gitx.rev_parse(path, "HEAD")
@@ -209,7 +214,7 @@ def _runner_hold_reason(run: RunDoc, path: str) -> str | None:
         return "runner HEAD differs from the reviewed head"
     # Release deletes the branch, which a detached checkout does not show.
     try:
-        hidden = bool(_branch_only_commits(run, path, [], head=head))
+        hidden = bool(_branch_only_commits(run, path, list(run.fix_commits), head=head))
     except (UnreadableFixHistory, gitx.GitError, OSError):
         return _HOLD_BRANCH_UNREADABLE
     return _HOLD_BRANCH_COMMITS if hidden else None
