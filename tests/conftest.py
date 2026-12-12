@@ -26,6 +26,7 @@ from hypothesis import settings
 from agentic_preflight import hooklog
 from agentic_preflight.machine import State
 from agentic_preflight.models import RunDoc
+from agentic_preflight.stages.command import find_shell
 from tests import telemetry_guard
 
 #: The environment and home directory before any test changes them. The telemetry
@@ -48,6 +49,19 @@ DETERMINISTIC_ENV = {
     "GIT_CONFIG_GLOBAL": "/dev/null",
     "GIT_CONFIG_SYSTEM": "/dev/null",
 }
+
+
+@pytest.fixture
+def bash():
+    # On Windows, bash on PATH may be the WSL launcher. These scripts need Git Bash.
+    if os.name == "nt":
+        shell = find_shell()
+        executable = shell[0] if shell else None
+    else:
+        executable = shutil.which("bash")
+    if executable is None:
+        pytest.skip("Bash is unavailable")
+    return executable
 
 
 @pytest.fixture(scope="session", autouse=True)

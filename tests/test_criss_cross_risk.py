@@ -8,6 +8,7 @@ reverts it. Synchronization must keep that revert: a rebase would drop the merge
 """
 
 import json
+import os
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -370,9 +371,12 @@ def test_sync_fallback_merge_keeps_configuration_passed_through_the_environment(
 ):
     base, _head = _skipped_change(tmp_repo)
     git("config", "branch.feature/undo.mergeOptions", "-s ours", cwd=tmp_repo)
-    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
-    monkeypatch.setenv("GIT_CONFIG_KEY_0", "i18n.commitEncoding")
-    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "ISO-8859-1")
+    # Append instead of overwriting an inherited entry. On Windows restoring an
+    # empty value can unset it, leaving Git with an invalid configuration.
+    index = int(os.environ.get("GIT_CONFIG_COUNT") or 0)
+    monkeypatch.setenv("GIT_CONFIG_COUNT", str(index + 1))
+    monkeypatch.setenv(f"GIT_CONFIG_KEY_{index}", "i18n.commitEncoding")
+    monkeypatch.setenv(f"GIT_CONFIG_VALUE_{index}", "ISO-8859-1")
 
     result = sync.synchronize(tmp_repo, tmp_repo, base_ref="main")
 

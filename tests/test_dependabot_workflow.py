@@ -10,23 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from agentic_preflight.stages.command import find_shell
-
 ROOT = Path(__file__).parent.parent
 HEAD = "a" * 40
-
-
-@pytest.fixture
-def bash():
-    # On Windows, bash on PATH may be the WSL launcher. These scripts need Git Bash.
-    if os.name == "nt":
-        shell = find_shell()
-        executable = shell[0] if shell else None
-    else:
-        executable = shutil.which("bash")
-    if executable is None:
-        pytest.skip("Bash is unavailable")
-    return executable
 
 
 @pytest.fixture
