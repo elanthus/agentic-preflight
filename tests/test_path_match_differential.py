@@ -95,13 +95,13 @@ def _git(repo: Path, *args: str, stdin: str | None = None, index: Path) -> str:
     result = subprocess.run(
         ["git", "-c", "core.ignorecase=false", "-c", "core.precomposeunicode=false", *args],
         cwd=repo,
-        input=stdin,
+        # Text mode translates LF to CRLF on Windows, so Git ignores the index entries.
+        input=stdin.encode("utf-8") if stdin is not None else None,
         capture_output=True,
-        text=True,
         env=env,
         check=True,
     )
-    return result.stdout
+    return result.stdout.decode("utf-8")
 
 
 @pytest.fixture(scope="module")

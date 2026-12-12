@@ -15,10 +15,9 @@ HEAD = "a" * 40
 
 
 @pytest.fixture
-def classify(tmp_path):
-    bash = shutil.which("bash")
-    if bash is None or shutil.which("jq") is None:
-        pytest.skip("Bash and jq are required")
+def classify(tmp_path, bash):
+    if shutil.which("jq") is None:
+        pytest.skip("jq is required")
     workflow = (ROOT / ".github/workflows/dependabot-policy.yml").read_text()
     script = textwrap.dedent(workflow.split("        run: |\n", 1)[1])
 
@@ -296,10 +295,7 @@ def test_bot_identity_and_verified_metadata_are_required():
 
 
 @pytest.mark.parametrize("eligible", ["true", "false", ""])
-def test_approval_exception_is_limited_to_positive_eligibility(tmp_path, eligible):
-    bash = shutil.which("bash")
-    if bash is None:
-        pytest.skip("Bash is unavailable")
+def test_approval_exception_is_limited_to_positive_eligibility(tmp_path, eligible, bash):
     workflow = (ROOT / ".github/workflows/human-approval.yml").read_text()
     script = textwrap.dedent(
         workflow.split("      - name: Enforce the configured approval result", 1)[1].split(
@@ -365,11 +361,8 @@ def test_commit_list_must_bind_the_single_current_event_head(classify, changes):
 @pytest.mark.parametrize("exempt", ["true", "false", "", "yes"])
 @pytest.mark.parametrize("policy_result", ["success", "failure", "skipped"])
 def test_provenance_exemption_still_requires_successful_attestation(
-    tmp_path, exempt, policy_result
+    tmp_path, exempt, policy_result, bash
 ):
-    bash = shutil.which("bash")
-    if bash is None:
-        pytest.skip("Bash is unavailable")
     workflow = (ROOT / ".github/workflows/human-approval.yml").read_text()
     script = textwrap.dedent(
         workflow.split("      - name: Enforce the configured approval result", 1)[1].split(

@@ -377,10 +377,9 @@ def test_approval_events_outputs_and_dependencies():
 
 
 @pytest.fixture
-def run_step(tmp_path):
-    bash = shutil.which("bash")
-    if bash is None or shutil.which("jq") is None:
-        pytest.skip("Bash and jq are required to execute the Linux workflow steps")
+def run_step(tmp_path, bash):
+    if shutil.which("jq") is None:
+        pytest.skip("jq is required to execute the Linux workflow steps")
 
     def run(
         filename,
@@ -630,10 +629,7 @@ def test_environment_gate_configuration_remains_required(run_step, environment):
         assert "must exist with a required reviewer" in result.stderr
 
 
-def test_failed_policy_cannot_be_green_from_stale_approval_outputs(tmp_path):
-    bash = shutil.which("bash")
-    if bash is None:
-        pytest.skip("Bash is unavailable")
+def test_failed_policy_cannot_be_green_from_stale_approval_outputs(tmp_path, bash):
     workflow = (ROOT / ".github/workflows/human-approval.yml").read_text()
     script = textwrap.dedent(
         workflow.split("      - name: Enforce the configured approval result", 1)[1].split(
