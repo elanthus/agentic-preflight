@@ -4,7 +4,7 @@ from pathlib import Path
 
 from agentic_preflight import housekeeping, runs
 from agentic_preflight.store import Store
-from tests.conftest import commit_all, git, write
+from tests.conftest import commit_all, git, requires_symlinks, write
 from tests.driver import ScriptedAgent
 
 
@@ -85,12 +85,13 @@ def test_inventory_counts_an_unreadable_record_as_an_owner(feature_repo, tmp_pat
     assert items["loose"]["status"] == "retained"
 
 
+@requires_symlinks
 def test_inventory_does_not_follow_symlinks(tmp_path):
     (tmp_path / "big").mkdir()
     (tmp_path / "big" / "data").write_bytes(b"x" * 5000)
     (tmp_path / "dir").mkdir()
     (tmp_path / "dir" / "small").write_bytes(b"x" * 10)
-    os.symlink(tmp_path / "big", tmp_path / "dir" / "link")
+    os.symlink(tmp_path / "big", tmp_path / "dir" / "link", target_is_directory=True)
 
     assert housekeeping.directory_size(tmp_path / "dir") < 5000
 
