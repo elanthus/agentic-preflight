@@ -14,10 +14,12 @@ Nothing in a normal push connects that claim to the exact inputs that produced i
 Agentic Preflight guides your coding agent through review, documentation, lint, and test stages.
 It records each result with a fingerprint of those inputs.
 The pre-push hook blocks a normal push if this evidence is missing or no longer matches the commit.
-It works with Codex, Claude Code, Cursor, OpenCode, and Amp.
+The installer copies the same skill into Codex, Claude Code, Cursor, OpenCode, and Amp.
 
-- **Use your current agent.** The workflow commands call no model and need no model API key.
-  An optional packaged reviewer, `agentic-preflight reviewer run`, calls the `claude` or `codex` CLI that you install.
+**[View a sample audit](https://htmlpreview.github.io/?https://github.com/elanthus/agentic-preflight/blob/46deead155f28b346286343931109cfb353b93f3/docs/examples/audit-report.html)** · **[Why I rejected a review strategy](https://github.com/elanthus/preflight-eval-results)**
+
+- **Choose who reviews.** By default, the agent in your current session reviews the change.
+  You can [run a separate reviewer](#working-with-parallel-agents) with the Claude Code or Codex CLI.
 - **Inspect each stage.** The run record includes skipped stages, failures, findings, and approvals.
 - **Keep results with their inputs.** A changed commit, configuration, or intent cannot use unrelated evidence.
 
@@ -83,6 +85,33 @@ Set `[gate] mode = "manual"` if only a person must run the final Git command.
 The [installation guide](https://github.com/elanthus/agentic-preflight/blob/v0.9.0/docs/installation.md)
 includes source installations, upgrades, project skills, other Agent Skills clients, and removal.
 If you have an earlier version, see [Releases and upgrades](#releases-and-upgrades).
+
+## Working with parallel agents
+
+Suppose a checkout API and its client both need to handle an empty cart.
+You or your coding tool start two sessions in separate Git worktrees, each on its own branch.
+Preflight tracks one active run per source worktree.
+
+1. In parallel, ask Codex to return a validation error from the API and Claude Code to display that error in the client.
+   Have each agent commit its change.
+2. Ask each agent to review the other's commit. In the API worktree, have Claude Code run Preflight and check the error response against the client.
+   In the client worktree, have Codex run Preflight and check how the client handles the API response.
+   Include both commit IDs in the review intent so the reviewer can compare them. Keep one session in control of each worktree at a time.
+3. For each branch, Preflight records the reviewed commit, coverage, findings, decisions and command results.
+   Run `agentic-preflight status --all` to see both runs. A green run on each branch still leaves the combined change to test.
+
+By default, the session running the skill reviews the change (`executor = "in_harness"`).
+To have Preflight launch a separate reviewer for each run, install and sign in to the provider CLI and commit this configuration in `.agentic-preflight.toml` before starting:
+
+```toml
+[review]
+executor = "command"
+command = "agentic-preflight reviewer run --provider claude"
+```
+
+Use `--provider codex` for Codex.
+This starts a fresh review process. It does not route work to the other coding session.
+See [independent review](https://github.com/elanthus/agentic-preflight/blob/v0.9.0/docs/independent-review.md) and [concurrent worktrees](https://github.com/elanthus/agentic-preflight/blob/v0.9.0/docs/worktree-modes.md#concurrent-source-worktrees).
 
 ## What Agentic Preflight adds
 
@@ -178,7 +207,7 @@ lists all options and gives a complete example.
 ## Choose a validation worktree
 
 The default `in_place` mode validates the current checkout.
-Use a clean worktree with one agent and one pull request.
+Use a clean worktree with one pull request and one agent at a time.
 This mode can reuse dependencies installed in that checkout.
 
 Set `[worktree] mode` to `reusable` or `strict` to validate without changes to the source checkout.
@@ -202,19 +231,34 @@ for setup and verification commands.
 
 ## Audit report
 
-`agentic-preflight audit` writes one run's audit trail as a single HTML file that you can read or attach to a pull request.
-It starts with what the record proves and what it does not.
-It then shows the intent, who acted, each stage, each finding and how it was resolved, and every event in the run's log.
-Values that an agent or reviewer reported about itself are marked as self-reported, apart from values the tool measured.
-The command changes nothing in the run.
+[Open the audit for PR #438](https://htmlpreview.github.io/?https://github.com/elanthus/agentic-preflight/blob/46deead155f28b346286343931109cfb353b93f3/docs/examples/audit-report.html) and compare two entries for [commit `323259f11504`](https://github.com/elanthus/agentic-preflight/pull/438/commits/323259f1150449f7d0ddaa65898c01e4e7a58db3).
+
+- **Stages → Test.** Preflight recorded that `uv run pytest` exited with code 0. The digest of the redacted output starts with `4ae981bacc5c`.
+- **Findings → F001.** The reviewer warned that reusing a detached worktree could discard uncommitted changes.
+  The agent said the problem predated this change and deferred the fix. Preflight recorded the decision as **Accepted risk**.
+  Passing tests did not settle that judgment.
+
+Under **Who acted**, the coding agent supplied its own model name.
+The review command requested a model, but this run has no reviewer report.
+When a reviewer supplies its model name and prompt hashes, Preflight records them as self-reported statements.
+They do not enter the review fingerprint. Changing a model flag in the configured review command changes the configuration and can invalidate review.
+
+[![Audit of PR #438 showing one accepted risk, the event log check and the limits of the record.](https://raw.githubusercontent.com/elanthus/agentic-preflight/46deead155f28b346286343931109cfb353b93f3/docs/assets/audit-report.png)](https://htmlpreview.github.io/?https://github.com/elanthus/agentic-preflight/blob/46deead155f28b346286343931109cfb353b93f3/docs/examples/audit-report.html)
+
+### When does a review expire?
+
+A change to the base or head tree, included patch, exclusions, supplied context (such as conventions and prior findings), intent, effective review executor or relevant configuration requires a fresh review.
+For example, changing the base tree invalidates review even if the patch is identical.
+A history-only rebase can preserve review when all those inputs match.
+See the [fingerprint contract](https://github.com/elanthus/agentic-preflight/blob/main/docs/fingerprint-contract.md#review-and-documentation-inputs) for the exact settings.
+
+### Share a run
+
+Run `agentic-preflight audit --output audit.html` to write a self-contained report without changing the run.
 By default the file leaves out local paths, user-level configuration and commands, and Git remote URLs.
 It shows a remote's name in a `refs/remotes/` ref as `<remote>`, and keeps a short ref such as `origin/main`.
-It still holds finding text, notes, and the intent as written, so read it before you attach it to a pull request.
-
-[![The top of an audit report: the run's repository and branch, an intact event log banner, and what the record does and does not prove.](https://raw.githubusercontent.com/elanthus/agentic-preflight/main/docs/assets/audit-report.png)](https://github.com/elanthus/agentic-preflight/blob/main/docs/examples/audit-report.html)
-
-The [example report](https://github.com/elanthus/agentic-preflight/blob/main/docs/examples/audit-report.html) comes from a small sample run. Download it and open it in a browser.
-[What you can audit](https://github.com/elanthus/agentic-preflight/blob/main/docs/limits.md#what-you-can-audit) lists what the trail records and what it does not establish.
+Read the intent, findings and notes before sharing. They contain the text the agents supplied.
+See [what you can audit](https://github.com/elanthus/agentic-preflight/blob/main/docs/limits.md#what-you-can-audit).
 
 ## Limits
 
@@ -291,8 +335,7 @@ flowchart LR
 
 The [dogfooding case study](https://github.com/elanthus/agentic-preflight/blob/v0.9.0/docs/dogfooding-case-study.md)
 found the same failure in three independent codebases: a green result stayed valid after an input that shaped it changed.
-Green evidence must bind every decision-making input, including code, configuration,
-intent, model, and prompts. The study also describes the limits of its evidence.
+In Preflight, changing the objective now invalidates review. The other projects had different inputs, including model selection and evaluation prompts.
 
 As of 2026-10-30, across three public repositories, [442 of 665 merged pull requests
 record Preflight use, with 110 containing concrete finding records](https://github.com/elanthus/agentic-preflight/blob/v0.9.0/docs/dogfooding-case-study.md#public-snapshot-as-of-103026).

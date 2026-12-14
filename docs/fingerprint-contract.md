@@ -43,6 +43,10 @@ Review binds these inputs:
 The `[stage]` section governs command-review timeouts and retries.
 Neither fingerprint includes `[general] network_timeout_seconds`, which bounds only fetches and pushes.
 
+The configured review command belongs to `[review]`. Changing a model flag in that command changes the review fingerprint.
+The model name and prompt hashes in a [reviewer's report](independent-review.md#configure-a-command-reviewer) are self-reported after execution.
+They are outside the fingerprint. A change to those reported values alone does not invalidate review.
+
 The included diff bytes are the patch text that Git prints for the merge base and the head.
 The tool fixes the `core.*` and `diff.*` settings that shape that text, removes `GIT_DIFF_OPTS`, ignores replacement objects, and each patch names full object IDs.
 Thus, two machines whose Git configuration differs in those settings build the same bytes from the same commits.
