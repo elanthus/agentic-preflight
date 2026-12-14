@@ -255,10 +255,12 @@ See the [fingerprint contract](https://github.com/elanthus/agentic-preflight/blo
 ### Share a run
 
 Run `agentic-preflight audit --output audit.html` to write a self-contained report without changing the run.
-By default the report replaces absolute local paths with markers and omits user-level configuration and commands and Git remote URLs.
+By default the report omits user-level configuration and commands and drops Git remote fields from events.
+It replaces known directory prefixes for the repository, worktrees, run store and home directory.
 For example, `~` replaces the home directory in the sample's `summary_written` event. The rest of the path remains visible.
 It shows a remote's name in a `refs/remotes/` ref as `<remote>`, and keeps a short ref such as `origin/main`.
-Read the intent, findings and notes before sharing. They contain the text the agents supplied.
+Before sharing, read the intent, findings, notes, commit subjects, repository commands and repository configuration.
+These fields can contain other absolute paths and sensitive text.
 See [what you can audit](https://github.com/elanthus/agentic-preflight/blob/main/docs/limits.md#what-you-can-audit).
 
 ## Limits
