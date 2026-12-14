@@ -57,9 +57,10 @@ A new `start`, including one on the same unchanged commit, classifies each stage
 Review and docs require equivalent content, intent, grounding, and relevant policy.
 Applicable shell stages run again in each new run. Their results never transfer to a new run.
 Unknown or changed review or docs inputs require a fresh stage. The CLI does not import a green result for them.
-Changing the review command or objective requires a fresh review.
+Review must run again if the base or head tree, included patch, exclusions, grounding, objective, effective executor or review-relevant configuration changes.
+That configuration includes the review command and policy.
 Changing only a user-level test command leaves the review fingerprint unchanged.
-This applies even when the local run records have been garbage-collected.
+Without local execution records, even a matching fingerprint cannot restore a review.
 
 With sufficient local execution records, `start` can reuse equivalent evidence after a rebase in all three worktree modes.
 It compares base and head trees and the stage-specific context and policy.
