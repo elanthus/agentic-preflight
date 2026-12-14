@@ -1445,12 +1445,31 @@ def test_render_accepts_the_data_alone(sample):
 
 # -- the checked-in example --------------------------------------------------
 
+# To refresh the public example in the clone that retains the completed run:
+# uv run agentic-preflight --run r_581578b411 audit --output docs/examples/audit-report.html
+# If that run has expired, choose another completed public PR and update the facts below.
+# Inspect the shareable HTML before committing it with a new 1280 x 1600 screenshot.
+# Pin the README and changelog links to that commit and verify both links signed out.
+# The scripted sample above is for tests only.
 
-@pytest.mark.skipif(
-    "AUDIT_REPORT_EXAMPLE" not in os.environ,
-    reason="set AUDIT_REPORT_EXAMPLE to a path to regenerate docs/examples/audit-report.html",
-)
-def test_write_the_example_report(sample):
-    agent, _repo, _run_id = sample
-    out = Path(os.environ["AUDIT_REPORT_EXAMPLE"]).resolve()
-    agent.run("audit", "--output", str(out))
+
+def test_readme_points_to_the_completed_review_example():
+    root = Path(__file__).resolve().parents[1]
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    intro, quickstart, _ = readme.partition("## Quickstart")
+    assert quickstart
+    assert re.search(
+        r"\[View a sample audit\]\(https://htmlpreview\.github\.io/\?https://github\.com/"
+        r"elanthus/agentic-preflight/blob/[0-9a-f]{40}/docs/examples/audit-report\.html\)",
+        intro,
+    )
+    assert (
+        "[Why I rejected a review strategy](https://github.com/elanthus/preflight-eval-results)"
+        in intro
+    )
+
+    # Keep the worked example tied to the public PR, separate from the scripted fixture.
+    report = (root / "docs/examples/audit-report.html").read_text(encoding="utf-8")
+    for value in ("323259f11504", "uv run pytest", "4ae981bacc5c", "F001", "Accepted risk"):
+        assert value in report
+        assert value in readme
