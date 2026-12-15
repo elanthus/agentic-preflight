@@ -72,6 +72,9 @@ def provider_argv(provider: str, context: dict[str, Any], final: Path) -> list[s
             "--safe-mode",
             "--setting-sources",
             "user",
+            # No tool to publish or write, and none to report findings outside the answer.
+            "--tools",
+            "Bash,Read",
             "--output-format",
             "stream-json",
             "--verbose",

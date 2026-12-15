@@ -24,6 +24,9 @@ def main() -> int:
         # worktree under review, so `--safe-mode` drops CLAUDE.md, skills, hooks, MCP
         # servers, and agents, and `--setting-sources user` ignores the project's
         # `.claude/settings*.json`. A branch cannot instruct or reconfigure its reviewer.
+        # `--tools` leaves only what reading code needs. Claude Code's other built-in tools
+        # can publish, write, or schedule, and a model that reports through ReportFindings
+        # can answer in prose, while this adapter reads only the final message.
         model = os.environ.get("AP_REVIEWER_MODEL", "claude-sonnet-5")
         effort = reviewer_effort("high")
         result = run_cli(
@@ -33,6 +36,8 @@ def main() -> int:
                 "--safe-mode",
                 "--setting-sources",
                 "user",
+                "--tools",
+                "Bash,Read",
                 "--output-format",
                 "stream-json",
                 "--verbose",
