@@ -95,14 +95,16 @@ On macOS, Linux, and WSL2, a command that the Claude reviewer runs:
 The reviewer points the caches of Ruff, mypy, and coverage.py at the scratch directory, and tells pytest to ignore the warning that it cannot write its cache.
 Another program that must write to the worktree or to a cache in your home directory fails. For example, `uv run` fails, but a program in the project's existing virtual environment works.
 
+Claude Code itself leaves an empty `.claude/.cc-writes` directory in the worktree when its sandbox is on. Git does not report empty directories, so it does not fail the review.
+
 These limits remain:
 
-- **Linux and WSL2 need `bubblewrap` and `socat`.** Without them, Claude Code refuses to start, and the review fails with its message. On Ubuntu, AppArmor can also block `bubblewrap`. See [Claude Code's setup instructions](https://code.claude.com/docs/en/sandbox-setup).
+- **Linux and WSL2 need `bubblewrap` and `socat`.** Without them, Claude Code refuses to start, and the review fails with its message. The review also fails if `bubblewrap` is installed but cannot start, as in a Docker container with default options, or on Ubuntu when AppArmor blocks it. By then the model call has been made. See [Claude Code's setup instructions](https://code.claude.com/docs/en/sandbox-setup).
 - **Native Windows has no sandbox.** There, `dontAsk` mode allows only the commands that Claude Code itself recognizes as read-only, such as `git diff` and `grep`, and commands that your own Claude Code settings allow. The reviewer cannot run tests, and the operating system enforces nothing. Use WSL2 for the enforced restriction.
 - **Your user and managed settings can widen the sandbox.** Claude Code merges them with the reviewer's. For example, a directory in your `sandbox.filesystem.allowWrite` stays writable, unless it is in the worktree.
 - **The sandbox does not limit the Read tool**, and a command can read most files that you can read. Claude Code describes the sandbox as a limit on mistakes, not a security boundary. For code that you do not trust, run the review in a container or virtual machine.
 
-The restriction was checked against Claude Code 2.1.311 on macOS on 2026-12-16, with a scripted server in place of the model. It was not run on Linux or Windows.
+The restriction was checked against Claude Code 2.1.311 on macOS and on Debian 12 on 2026-12-16, with a scripted server in place of the model. It was not run on Windows. The Debian check ran in a Docker container with the extra privileges that `bubblewrap` needs.
 To repeat the check with your installed `claude`, without a model call, run this command from a checkout of Agentic Preflight:
 
 ```bash

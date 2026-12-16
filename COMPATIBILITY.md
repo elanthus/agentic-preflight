@@ -815,7 +815,7 @@ The packaged and example Claude reviewers now run Bash in Claude Code's sandbox,
 A command can write only to a scratch directory that belongs to the call, and cannot use the network.
 [Independent review](docs/independent-review.md#what-a-reviewers-commands-can-change) lists the limits.
 
-- On Linux and WSL2, the reviewer now needs `bubblewrap` and `socat`. Without a working sandbox the review fails with Claude Code's message, where it used to run without one. Install both before you upgrade a machine or CI job that runs the Claude reviewer.
+- On Linux and WSL2, the reviewer now needs `bubblewrap` and `socat`. Without a working sandbox the review fails, where it used to run without one. Install both before you upgrade a machine or CI job that runs the Claude reviewer. A Docker container with default options does not let `bubblewrap` start, so the reviewer fails there even with both installed.
 - On native Windows, where Claude Code has no sandbox, the reviewer can run only read-only commands and those that your own Claude Code settings allow. It can no longer run tests.
 - A command that writes to the worktree or to your home directory now fails inside the review. `uv run` is one, because it locks its cache.
 - The options were checked against Claude Code 2.1.311. An older version can ignore a setting that it does not know. Update the CLI.

@@ -107,6 +107,29 @@ def confined(context: dict[str, Any]) -> Iterator[tuple[list[str], dict[str, str
         shutil.rmtree(scratch, ignore_errors=True)
 
 
+def require_working_sandbox(output: str) -> None:
+    """Raise if the CLI's event stream shows that the sandbox could not start.
+
+    ``failIfUnavailable`` checks that bubblewrap is installed, not that the kernel or the
+    container lets it run. If it cannot, every command fails, and a review that ran none
+    can still report no findings.
+    """
+    for line in output.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        message = event.get("message") if isinstance(event, dict) else None
+        content = message.get("content") if isinstance(message, dict) else None
+        for block in content if isinstance(content, list) else []:
+            if not isinstance(block, dict) or block.get("type") != "tool_result":
+                continue
+            text = str(block.get("content"))
+            if block.get("is_error") and text.startswith("Exit code 1\nbwrap: "):
+                detail = text.splitlines()[1]
+                raise ReviewerError(f"Claude Code's sandbox could not start: {detail}")
+
+
 def main() -> int:
     try:
         context = read_context()
@@ -142,6 +165,7 @@ def main() -> int:
                 reviewer_prompt(context),
                 environment,
             )
+        require_working_sandbox(result.stdout)
         emit_review_output(context, result.stdout)
     except ReviewerError as exc:
         return report_error(exc)

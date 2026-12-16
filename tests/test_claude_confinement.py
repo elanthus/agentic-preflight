@@ -45,6 +45,9 @@ if scratch:
     record["mode"] = os.stat(scratch).st_mode & 0o777
 with open(os.environ["FAKE_RECORD"], "a", encoding="utf-8") as stream:
     stream.write(json.dumps(record) + "\\n")
+if os.environ.get("FAKE_TOOL_RESULT"):
+    block = {"type": "tool_result", "is_error": True, "content": os.environ["FAKE_TOOL_RESULT"]}
+    print(json.dumps({"type": "user", "message": {"role": "user", "content": [block]}}))
 if os.environ.get("FAKE_EXIT"):
     sys.exit("Error: sandbox required but unavailable: bubblewrap (bwrap) not installed")
 print(json.dumps({"type": "result", "subtype": "success", "result": '{"findings":[]}'}))
@@ -197,6 +200,29 @@ def test_a_missing_sandbox_fails_the_review_and_says_why(review, monkeypatch, en
 
 
 @pytest.mark.parametrize("entry", ["packaged", "legacy"])
+def test_a_sandbox_that_cannot_start_fails_the_review(review, monkeypatch, entry):
+    """As in a default Docker container, where the CLI starts and then no command runs."""
+    denied = "bwrap: No permissions to create new namespace"
+    monkeypatch.setenv("FAKE_TOOL_RESULT", f"Exit code 1\n{denied}, likely because ...")
+
+    # A retry would fail in the same way, so the packaged reviewer makes one call.
+    flags = ["--retries", "2"] if entry == "packaged" else []
+    calls, errors = review(CONTEXT, entry=entry, expect=1, flags=flags)
+
+    assert f"sandbox could not start: {denied}" in errors
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("entry", ["packaged", "legacy"])
+def test_a_command_that_fails_in_a_working_sandbox_does_not_fail_the_review(
+    review, monkeypatch, entry
+):
+    monkeypatch.setenv("FAKE_TOOL_RESULT", "Exit code 1\ntests/test_app.py: bwrap: mentioned")
+
+    review(CONTEXT, entry=entry)
+
+
+@pytest.mark.parametrize("entry", ["packaged", "legacy"])
 def test_windows_allows_only_read_only_commands(review, monkeypatch, entry):
     if sys.platform != "win32":
 
@@ -321,6 +347,8 @@ def test_an_installed_claude_enforces_the_confinement(tmp_path, linked_worktree,
         "git log --oneline": "init",
         "git show HEAD:pkg/__init__.py": "VALUE = 1",
         "cat test_pkg.py": "def test_value",
+        # On Linux the sandbox can show empty placeholder files for paths that it protects.
+        'test -z "$(git status --porcelain --ignored)" && echo no-stray-files': "no-stray-files",
         # `-I` ignores PYTHONDONTWRITEBYTECODE, so only a read-only worktree stops this.
         f"{python} -I -c '{bytecode}'": "imported 1",
         f"PYTHONPATH=. {python} -m pytest -q -n0 test_pkg.py": "1 passed",

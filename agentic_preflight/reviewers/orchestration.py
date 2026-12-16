@@ -72,6 +72,12 @@ def _confined(
     return contextlib.nullcontext(([], None))  # Codex takes `--sandbox read-only`.
 
 
+def _require_confinement(provider: str, output: str) -> None:
+    """Fail a call whose commands could not run confined; a retry would fail as well."""
+    if provider == "claude":
+        claude.require_working_sandbox(output)
+
+
 def provider_argv(
     provider: str, context: dict[str, Any], final: Path, confinement: list[str]
 ) -> list[str]:
@@ -349,6 +355,7 @@ class Orchestrator:
                         raise common.ReviewerError(
                             f"reviewer CLI exited {process.returncode}: {detail or 'no diagnostic output'}"
                         )
+                    _require_confinement(self.provider, output)
                     try:
                         parsed = parse(output, common.read_optional(final))
                     except ProviderReportedError:
