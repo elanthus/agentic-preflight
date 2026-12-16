@@ -261,6 +261,12 @@ def test_reviewer_run_emits_the_strict_submission(tmp_path, clean_reviewer_env, 
         assert "--ignore-rules" in argv
         assert argv[-1] == "-"
     else:
+        # tests/test_claude_confinement.py covers the settings.
+        settings = []
+        if "--settings" in argv:
+            at = argv.index("--settings")
+            settings, argv[at : at + 2] = argv[at : at + 2], []
+        assert bool(settings) == (PLATFORM != "win32")
         assert argv == [
             "-p",
             "--safe-mode",
@@ -272,7 +278,7 @@ def test_reviewer_run_emits_the_strict_submission(tmp_path, clean_reviewer_env, 
             "stream-json",
             "--verbose",
             "--permission-mode",
-            "plan",
+            "dontAsk",
             "--model",
             "claude-sonnet-5",
             "--effort",

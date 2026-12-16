@@ -25,7 +25,7 @@ from ..stages.shellstage import (
     process_group_kwargs,
     scratch_directory,
 )
-from . import common
+from . import claude, common
 
 VERSION = 1
 
@@ -63,7 +63,18 @@ def prompt_bytes(prompt: str) -> bytes:
     return prompt.encode("utf-8", errors="replace")
 
 
-def provider_argv(provider: str, context: dict[str, Any], final: Path) -> list[str]:
+def _confined(
+    provider: str, context: dict[str, Any]
+) -> contextlib.AbstractContextManager[tuple[list[str], dict[str, str] | None]]:
+    """Options and environment that confine the provider's commands for one call."""
+    if provider == "claude":
+        return claude.confined(context)
+    return contextlib.nullcontext(([], None))  # Codex takes `--sandbox read-only`.
+
+
+def provider_argv(
+    provider: str, context: dict[str, Any], final: Path, confinement: list[str]
+) -> list[str]:
     """Keep the legacy adapters' isolation flags and model/effort defaults."""
     if provider == "claude":
         return [
@@ -78,8 +89,7 @@ def provider_argv(provider: str, context: dict[str, Any], final: Path) -> list[s
             "--output-format",
             "stream-json",
             "--verbose",
-            "--permission-mode",
-            "plan",
+            *confinement,
             "--model",
             reviewer_model(provider),
             "--effort",
@@ -292,10 +302,13 @@ class Orchestrator:
             retryable = False
             output = ""
             error: common.ReviewerError | None = None
-            with scratch_directory("ap-review-call-") as directory:
+            with (
+                scratch_directory("ap-review-call-") as directory,
+                _confined(self.provider, self.context) as (confinement, environment),
+            ):
                 final = Path(directory) / "final.txt"
                 raw = Path(directory) / "events.jsonl"
-                argv = provider_argv(self.provider, self.context, final)
+                argv = provider_argv(self.provider, self.context, final, confinement)
                 try:
                     diagnostic = Path(directory) / "stderr.txt"
                     with (
@@ -313,6 +326,7 @@ class Orchestrator:
                             stdin=subprocess.PIPE,
                             stdout=stream,
                             stderr=errors,
+                            env=environment,
                             **process_group_kwargs(),
                         )
                         # The termination guard first: on Windows it stops only a

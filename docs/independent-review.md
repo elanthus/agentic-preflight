@@ -68,13 +68,48 @@ The CLI that the reviewer starts works in the worktree under review, so the revi
 
 - The Claude reviewer passes `--safe-mode`, which skips `CLAUDE.md`, skills, hooks, MCP servers, plugins, and custom agents, and `--setting-sources user`, which ignores the project's `.claude/settings.json` and `.claude/settings.local.json`.
   Your own user customizations are skipped too. Authentication and model selection work normally.
-- The Claude reviewer also passes `--tools Bash,Read`, in plan mode. Claude Code's other built-in tools, which can write files, publish artifacts, or search the web, are unavailable to it. So is `ReportFindings`: a model that reports through that tool can answer in prose, and the reviewer reads only the final message.
+- The Claude reviewer also passes `--tools Bash,Read`. Claude Code's other built-in tools, which can write files, publish artifacts, or search the web, are unavailable to it. So is `ReportFindings`: a model that reports through that tool can answer in prose, and the reviewer reads only the final message.
 - The Codex reviewer passes `--config project_doc_max_bytes=0`, so Codex does not read `AGENTS.md`, and `--ignore-rules`, so it does not load `.rules` files.
   Codex CLI 0.163.0 has no option to skip a project `.codex/config.toml`, which can change the model provider, tools, or instructions.
   The reviewer's `--model`, `--sandbox`, and `--config` values take precedence over that file, but nothing else does.
   Codex also discovers repository skills under `.agents/skills` in the worktree and its parent directories up to the project root, and neither option turns that off.
   List `.codex/**` and `.agents/**` in `[review] trusted_paths` when you use the Codex reviewer, as the example configuration does.
   That includes the Agentic Preflight skill, if you installed it under `.agents/skills`: updating it then needs human approval.
+
+### What a reviewer's commands can change
+
+A reviewer reads code and runs short checks. It must not change the worktree, install software, or use the network.
+The Codex reviewer passes `--sandbox read-only`.
+The Claude reviewer runs Bash in [Claude Code's sandbox](https://code.claude.com/docs/en/sandboxing), which the operating system enforces, with `--permission-mode dontAsk`.
+Both the packaged reviewer and the example wrapper pass the sandbox settings with `--settings`.
+Plan mode, which earlier versions used, did not stop Bash from writing.
+
+On macOS, Linux, and WSL2, a command that the Claude reviewer runs:
+
+- Can read the repository, run Git commands that only read, and run programs such as `pytest`, `ruff`, and `mypy`.
+- Can write only to a scratch directory, `/tmp/ap-*`, that belongs to that one call. The reviewer removes it after the call. If the reviewer itself is killed, the directory stays until the system clears temporary files.
+- Cannot write to the worktree, its Git directories, or your home directory. Python bytecode and tool caches therefore cannot fail a review with `review command changed the worktree`.
+- Cannot connect to the network, even to a host that your own Claude Code settings allow. `pip install` fails.
+- Cannot run outside the sandbox. A command that your own `sandbox.excludedCommands` setting takes out of the sandbox is refused.
+
+The reviewer points the caches of Ruff, mypy, and coverage.py at the scratch directory, and tells pytest to ignore the warning that it cannot write its cache.
+Another program that must write to the worktree or to a cache in your home directory fails. For example, `uv run` fails, but a program in the project's existing virtual environment works.
+
+These limits remain:
+
+- **Linux and WSL2 need `bubblewrap` and `socat`.** Without them, Claude Code refuses to start, and the review fails with its message. On Ubuntu, AppArmor can also block `bubblewrap`. See [Claude Code's setup instructions](https://code.claude.com/docs/en/sandbox-setup).
+- **Native Windows has no sandbox.** There, `dontAsk` mode allows only the commands that Claude Code itself recognizes as read-only, such as `git diff` and `grep`, and commands that your own Claude Code settings allow. The reviewer cannot run tests, and the operating system enforces nothing. Use WSL2 for the enforced restriction.
+- **Your user and managed settings can widen the sandbox.** Claude Code merges them with the reviewer's. For example, a directory in your `sandbox.filesystem.allowWrite` stays writable, unless it is in the worktree.
+- **The sandbox does not limit the Read tool**, and a command can read most files that you can read. Claude Code describes the sandbox as a limit on mistakes, not a security boundary. For code that you do not trust, run the review in a container or virtual machine.
+
+The restriction was checked against Claude Code 2.1.311 on macOS on 2026-12-16, with a scripted server in place of the model. It was not run on Linux or Windows.
+To repeat the check with your installed `claude`, without a model call, run this command from a checkout of Agentic Preflight:
+
+```bash
+AP_TEST_REAL_CLAUDE=1 uv run pytest tests/test_claude_confinement.py
+```
+
+### Model, effort, and timeout
 
 Set `AP_CODEX_BIN` or `AP_CLAUDE_BIN` if the executable is not named `codex` or `claude`.
 Set `AP_REVIEWER_MODEL` to an exact model ID.
@@ -87,7 +122,7 @@ The Claude reviewer defaults to `claude-sonnet-5` with `high` effort.
 It passes `--effort high`.
 These defaults do not claim comparative quality.
 
-The reviewer's CLI flags were checked against the local help output of Codex CLI 0.163.0 and Claude Code 2.1.292 on 2026-11-01.
+The reviewer's other CLI flags were checked against the local help output of Codex CLI 0.163.0 and Claude Code 2.1.292 on 2026-11-01.
 This confirms flag availability, not a minimum-version requirement or an end-to-end model evaluation.
 Claude Code 2.1.292 can emit system events after its `result` event in `stream-json`.
 The shared parser reads findings from the last `result` envelope, rather than assuming the final event contains the answer.
