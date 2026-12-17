@@ -46,7 +46,8 @@ if scratch:
 with open(os.environ["FAKE_RECORD"], "a", encoding="utf-8") as stream:
     stream.write(json.dumps(record) + "\\n")
 if os.environ.get("FAKE_TOOL_RESULT"):
-    block = {"type": "tool_result", "is_error": True, "content": os.environ["FAKE_TOOL_RESULT"]}
+    content = json.loads(os.environ["FAKE_TOOL_RESULT"])
+    block = {"type": "tool_result", "is_error": True, "content": content}
     print(json.dumps({"type": "user", "message": {"role": "user", "content": [block]}}))
 if os.environ.get("FAKE_EXIT"):
     sys.exit("Error: sandbox required but unavailable: bubblewrap (bwrap) not installed")
@@ -199,11 +200,15 @@ def test_a_missing_sandbox_fails_the_review_and_says_why(review, monkeypatch, en
     assert not Path(call["environment"]["CLAUDE_CODE_TMPDIR"]).exists()
 
 
+@pytest.mark.parametrize("blocks", [False, True], ids=["string", "text-blocks"])
 @pytest.mark.parametrize("entry", ["packaged", "legacy"])
-def test_a_sandbox_that_cannot_start_fails_the_review(review, monkeypatch, entry):
+def test_a_sandbox_that_cannot_start_fails_the_review(review, monkeypatch, entry, blocks):
     """As in a default Docker container, where the CLI starts and then no command runs."""
     denied = "bwrap: No permissions to create new namespace"
-    monkeypatch.setenv("FAKE_TOOL_RESULT", f"Exit code 1\n{denied}, likely because ...")
+    text = f"Exit code 1\n{denied}, likely because ..."
+    # A tool result's content is either a string or a list of blocks.
+    content = [{"type": "text", "text": text}] if blocks else text
+    monkeypatch.setenv("FAKE_TOOL_RESULT", json.dumps(content))
 
     # A retry would fail in the same way, so the packaged reviewer makes one call.
     flags = ["--retries", "2"] if entry == "packaged" else []
@@ -217,7 +222,8 @@ def test_a_sandbox_that_cannot_start_fails_the_review(review, monkeypatch, entry
 def test_a_command_that_fails_in_a_working_sandbox_does_not_fail_the_review(
     review, monkeypatch, entry
 ):
-    monkeypatch.setenv("FAKE_TOOL_RESULT", "Exit code 1\ntests/test_app.py: bwrap: mentioned")
+    result = "Exit code 1\ntests/test_app.py: bwrap: mentioned"
+    monkeypatch.setenv("FAKE_TOOL_RESULT", json.dumps(result))
 
     review(CONTEXT, entry=entry)
 

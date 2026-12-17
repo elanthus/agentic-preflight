@@ -107,6 +107,14 @@ def confined(context: dict[str, Any]) -> Iterator[tuple[list[str], dict[str, str
         shutil.rmtree(scratch, ignore_errors=True)
 
 
+def _result_text(content: object) -> str:
+    """The text of a tool result, whose content is a string or a list of blocks."""
+    if isinstance(content, str):
+        return content
+    blocks = content if isinstance(content, list) else []
+    return "\n".join(str(b.get("text", "")) for b in blocks if isinstance(b, dict))
+
+
 def require_working_sandbox(output: str) -> None:
     """Raise if the CLI's event stream shows that the sandbox could not start.
 
@@ -124,7 +132,7 @@ def require_working_sandbox(output: str) -> None:
         for block in content if isinstance(content, list) else []:
             if not isinstance(block, dict) or block.get("type") != "tool_result":
                 continue
-            text = str(block.get("content"))
+            text = _result_text(block.get("content"))
             if block.get("is_error") and text.startswith("Exit code 1\nbwrap: "):
                 detail = text.splitlines()[1]
                 raise ReviewerError(f"Claude Code's sandbox could not start: {detail}")
