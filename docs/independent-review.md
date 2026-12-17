@@ -87,8 +87,8 @@ Plan mode, which earlier versions used, did not stop Bash from writing.
 On macOS, Linux, and WSL2, a command that the Claude reviewer runs:
 
 - Can read the repository, run Git commands that only read, and run programs such as `pytest`, `ruff`, and `mypy`.
-- Can write only to a scratch directory, `/tmp/ap-*`, that belongs to that one call. The reviewer removes it after the call. If the reviewer itself is killed, the directory stays until the system clears temporary files.
-- Cannot write to the worktree, its Git directories, or your home directory. Python bytecode and tool caches therefore cannot fail a review with `review command changed the worktree`.
+- Can write only to a scratch directory, `/tmp/ap-*`, that belongs to that one call, unless your user or managed settings allow more. The reviewer removes it after the call. If the reviewer itself is killed, the directory stays until the system clears temporary files.
+- Cannot write to the worktree or its Git directories, nor, by default, to your home directory. Python bytecode and tool caches therefore cannot fail a review with `review command changed the worktree`.
 - Cannot connect to the network, even to a host that your own Claude Code settings allow. `pip install` fails.
 - Cannot run outside the sandbox. A command that your own `sandbox.excludedCommands` setting takes out of the sandbox is refused.
 
@@ -99,7 +99,7 @@ Claude Code itself leaves an empty `.claude/.cc-writes` directory in the worktre
 
 These limits remain:
 
-- **Linux and WSL2 need `bubblewrap` and `socat`.** Without them, Claude Code refuses to start, and the review fails with its message. The review also fails if `bubblewrap` is installed but cannot start, as in a Docker container with default options, or on Ubuntu when AppArmor blocks it. By then the model call has been made. See [Claude Code's setup instructions](https://code.claude.com/docs/en/sandbox-setup).
+- **Linux and WSL2 need `bubblewrap` and `socat`.** Without them, Claude Code refuses to start, and the review fails with its message. The review also fails if both are installed but the sandbox cannot start, as in a Docker container with default options, or on Ubuntu when AppArmor blocks `bubblewrap` or the helper that Claude Code runs inside it. By then the model call has been made. See [Claude Code's setup instructions](https://code.claude.com/docs/en/sandbox-setup).
 - **Native Windows has no sandbox.** There, `dontAsk` mode allows only the commands that Claude Code itself recognizes as read-only, such as `git diff` and `grep`, and commands that your own Claude Code settings allow. The reviewer cannot run tests, and the operating system enforces nothing. Use WSL2 for the enforced restriction.
 - **Your user and managed settings can widen the sandbox.** Claude Code merges them with the reviewer's. For example, a directory in your `sandbox.filesystem.allowWrite` stays writable, unless it is in the worktree.
 - **The sandbox does not limit the Read tool**, and a command can read most files that you can read. Claude Code describes the sandbox as a limit on mistakes, not a security boundary. For code that you do not trust, run the review in a container or virtual machine.

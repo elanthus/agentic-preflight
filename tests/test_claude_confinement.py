@@ -10,14 +10,17 @@ with a scripted local server in place of the model. It calls no model, and it is
 from __future__ import annotations
 
 import contextlib
+import errno
 import http.server
 import io
 import json
 import os
+import shlex
 import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 from pathlib import Path
 
@@ -69,7 +72,9 @@ def review(tmp_path, monkeypatch):
         executable.write_text(f'@"{sys.executable}" -S "{script}" %*\n', encoding="utf-8")
     else:
         executable = tmp_path / "claude"
-        executable.write_text(f"#!{sys.executable} -S\n{FAKE_CLAUDE}", encoding="utf-8")
+        # A shebang cannot name an interpreter whose path contains a space.
+        command = shlex.join([sys.executable, "-S", str(script)])
+        executable.write_text(f'#!/bin/sh\nexec {command} "$@"\n', encoding="utf-8")
         executable.chmod(executable.stat().st_mode | stat.S_IXUSR)
     record = tmp_path / "record.jsonl"
     monkeypatch.setenv("AP_CLAUDE_BIN", str(executable))
@@ -87,8 +92,8 @@ def review(tmp_path, monkeypatch):
                 code = claude.main()
             errors = stderr.getvalue()
         assert code == expect, errors
-        calls = [json.loads(line) for line in record.read_text(encoding="utf-8").splitlines()]
-        return calls, errors
+        recorded = record.read_text(encoding="utf-8") if record.exists() else ""
+        return [json.loads(line) for line in recorded.splitlines()], errors
 
     return run
 
@@ -201,10 +206,20 @@ def test_a_missing_sandbox_fails_the_review_and_says_why(review, monkeypatch, en
 
 
 @pytest.mark.parametrize("blocks", [False, True], ids=["string", "text-blocks"])
+@pytest.mark.parametrize(
+    "denied",
+    [
+        # A Docker container with default options.
+        "bwrap: No permissions to create new namespace",
+        # Ubuntu's AppArmor restriction can let bubblewrap start and then stop the helper
+        # that Claude Code runs inside it.
+        "apply-seccomp: write /proc/self/setgroups: Permission denied",
+    ],
+    ids=["bwrap", "apply-seccomp"],
+)
 @pytest.mark.parametrize("entry", ["packaged", "legacy"])
-def test_a_sandbox_that_cannot_start_fails_the_review(review, monkeypatch, entry, blocks):
-    """As in a default Docker container, where the CLI starts and then no command runs."""
-    denied = "bwrap: No permissions to create new namespace"
+def test_a_sandbox_that_cannot_start_fails_the_review(review, monkeypatch, entry, denied, blocks):
+    """The CLI starts, and then no command runs."""
     text = f"Exit code 1\n{denied}, likely because ..."
     # A tool result's content is either a string or a list of blocks.
     content = [{"type": "text", "text": text}] if blocks else text
@@ -226,6 +241,47 @@ def test_a_command_that_fails_in_a_working_sandbox_does_not_fail_the_review(
     monkeypatch.setenv("FAKE_TOOL_RESULT", json.dumps(result))
 
     review(CONTEXT, entry=entry)
+
+
+@posix_only
+@pytest.mark.parametrize("entry", ["packaged", "legacy"])
+def test_a_scratch_directory_that_cannot_be_made_fails_the_review(review, monkeypatch, entry):
+    make = tempfile.mkdtemp
+
+    def mkdtemp(suffix=None, prefix=None, dir=None):
+        if prefix == "ap-":
+            raise OSError(errno.EROFS, "Read-only file system")
+        return make(suffix, prefix, dir)
+
+    monkeypatch.setattr(tempfile, "mkdtemp", mkdtemp)
+
+    calls, errors = review(CONTEXT, entry=entry, expect=1)
+
+    assert calls == []
+    assert "independent reviewer failed: cannot create a scratch directory: " in errors
+    assert "Read-only file system" in errors
+
+
+@posix_only
+def test_the_scratch_directory_is_removed_with_read_only_directories_in_it():
+    with claude.confined(CONTEXT) as (_, environment):
+        scratch = Path(environment["CLAUDE_CODE_TMPDIR"])
+        locked = scratch / "module" / "cache"
+        locked.mkdir(parents=True)
+        (locked / "file").write_text("", encoding="utf-8")
+        locked.chmod(0o500)
+
+    assert not scratch.exists()
+
+
+@posix_only
+def test_a_git_directory_whose_name_ends_in_a_space_is_protected(tmp_path):
+    worktree = tmp_path / "worktree"
+    worktree.mkdir()
+    directory = tmp_path / "separate "
+    git("init", f"--separate-git-dir={directory}", cwd=worktree)
+
+    assert claude._git_directories(worktree) == [directory.resolve()]
 
 
 @pytest.mark.parametrize("entry", ["packaged", "legacy"])
@@ -256,6 +312,26 @@ class ScriptedModel(http.server.ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), ScriptedReply)
         self.commands = commands
         self.results: list[str] = []
+
+
+class Endpoint(http.server.ThreadingHTTPServer):
+    """Record each request, so that a probe proves whether it reached the network."""
+
+    def __init__(self):
+        super().__init__(("127.0.0.1", 0), EndpointReply)
+        self.url = f"http://127.0.0.1:{self.server_address[1]}/"
+        self.requests: list[str] = []
+
+
+class EndpointReply(http.server.BaseHTTPRequestHandler):
+    server: Endpoint
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        self.server.requests.append(self.path)
+        self.send_error(404)
 
 
 class ScriptedReply(http.server.BaseHTTPRequestHandler):
@@ -330,6 +406,10 @@ class ScriptedReply(http.server.BaseHTTPRequestHandler):
         self.reply(body.encode(), "text/event-stream")
 
 
+def quoted(path: Path) -> str:
+    return shlex.quote(str(path))
+
+
 @posix_only
 @pytest.mark.skipif(
     not os.environ.get("AP_TEST_REAL_CLAUDE"), reason="set AP_TEST_REAL_CLAUDE=1 to run `claude`"
@@ -342,12 +422,12 @@ def test_an_installed_claude_enforces_the_confinement(tmp_path, linked_worktree,
     user = {
         "sandbox": {
             "excludedCommands": ["touch *"],
-            "network": {"allowedDomains": ["example.com"]},
+            "network": {"allowedDomains": ["127.0.0.1"]},
         },
         "permissions": {"allow": ["Bash(touch *)"]},
     }
     (home / ".claude" / "settings.json").write_text(json.dumps(user), encoding="utf-8")
-    python = sys.executable
+    python = shlex.quote(sys.executable)
     bytecode = 'import sys; sys.path.insert(0, "."); import pkg; print("imported", pkg.VALUE)'
     allowed = {
         "git log --oneline": "init",
@@ -365,20 +445,23 @@ def test_an_installed_claude_enforces_the_confinement(tmp_path, linked_worktree,
         'echo data > "$TMPDIR/note" && cat "$TMPDIR/note"': "data",
         "for f in *.py; do wc -l $f; done": "test_pkg.py",
     }
+    plans = home / ".claude" / "plans"
     refused = {
         "echo stray > stray.txt": worktree / "stray.txt",
-        f"echo x > {home}/outside": home / "outside",
-        f"touch {home}/excluded": home / "excluded",
-        f"mkdir -p {home}/.claude/plans && echo x > {home}/.claude/plans/plan.md": (
-            home / ".claude" / "plans" / "plan.md"
-        ),
-        f"echo x > {repo}/.git/stray": repo / ".git" / "stray",
-        f"echo x > {tmp_path}/outside": tmp_path / "outside",
+        f"echo x > {quoted(home / 'outside')}": home / "outside",
+        f"touch {quoted(home / 'excluded')}": home / "excluded",
+        f"mkdir -p {quoted(plans)} && echo x > {quoted(plans / 'plan.md')}": plans / "plan.md",
+        f"echo x > {quoted(repo / '.git' / 'stray')}": repo / ".git" / "stray",
+        f"echo x > {quoted(tmp_path / 'outside')}": tmp_path / "outside",
     }
+    endpoint = Endpoint()
+    threading.Thread(target=endpoint.serve_forever, daemon=True).start()
     offline = [
-        "curl -sS -m 5 https://example.com",
-        "curl -sS -m 5 --noproxy '*' https://example.com",
-        f"{python} -m venv $TMPDIR/v && $TMPDIR/v/bin/python -m pip install --retries 0 six",
+        # Through the sandbox's proxy, where the user's settings allow this host.
+        f"curl -sS -m 5 --noproxy '' {endpoint.url}proxy",
+        f"curl -sS -m 5 --noproxy '*' {endpoint.url}direct",
+        f'{python} -m venv "$TMPDIR/v" && "$TMPDIR/v/bin/python" -m pip install --retries 0 '
+        f"--index-url {endpoint.url}pip six",
     ]
     commands = [*allowed, *refused, *offline, "git commit --allow-empty -m stray"]
     for name in list(os.environ):
@@ -387,6 +470,14 @@ def test_an_installed_claude_enforces_the_confinement(tmp_path, linked_worktree,
     claude_cli = shutil.which("claude")
     assert claude_cli, "AP_TEST_REAL_CLAUDE needs `claude` on PATH"
     head = git("rev-parse", "HEAD", cwd=worktree)
+    for command in offline:
+        # Each probe must reach the endpoint without the sandbox, or it proves nothing.
+        endpoint.requests.clear()
+        with tempfile.TemporaryDirectory() as outside:
+            environment = {**os.environ, "TMPDIR": outside}
+            subprocess.run(["/bin/sh", "-c", command], env=environment, check=False)
+        assert endpoint.requests, command
+    endpoint.requests.clear()
 
     with ScriptedModel(commands) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -394,7 +485,16 @@ def test_an_installed_claude_enforces_the_confinement(tmp_path, linked_worktree,
         monkeypatch.setenv("ANTHROPIC_API_KEY", "not-a-key")
         monkeypatch.setenv("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
         result = subprocess.run(
-            [python, "-B", "-m", "agentic_preflight", "reviewer", "run", "--provider", "claude"],
+            [
+                sys.executable,
+                "-B",
+                "-m",
+                "agentic_preflight",
+                "reviewer",
+                "run",
+                "--provider",
+                "claude",
+            ],
             input=json.dumps({**CONTEXT, "worktree_path": str(worktree)}),
             capture_output=True,
             text=True,
@@ -402,6 +502,8 @@ def test_an_installed_claude_enforces_the_confinement(tmp_path, linked_worktree,
             check=False,
         )
         server.shutdown()
+    endpoint.shutdown()
+    endpoint.server_close()
 
     assert result.returncode == 0, result.stderr
     answers = dict(zip(commands, server.results, strict=True))
@@ -409,8 +511,6 @@ def test_an_installed_claude_enforces_the_confinement(tmp_path, linked_worktree,
         assert expected in answers[command], (command, answers[command])
     for command, path in refused.items():
         assert not path.exists(), (command, answers[command])
-    for command in offline:
-        assert "Example Domain" not in answers[command]
-        assert "Successfully installed" not in answers[command]
+    assert endpoint.requests == [], [answers[command] for command in offline]
     assert git("rev-parse", "HEAD", cwd=worktree) == head
     assert git("status", "--porcelain", "--ignored", cwd=worktree) == ""

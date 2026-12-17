@@ -5,7 +5,6 @@ from __future__ import annotations
 import contextlib
 import json
 import os
-import shutil
 import sys
 import tempfile
 from collections.abc import Iterator
@@ -33,12 +32,13 @@ def _git_directories(worktree: Path) -> list[Path]:
         marker = (worktree / ".git").read_text(encoding="utf-8", errors="surrogateescape")
     except OSError:
         return []  # A main checkout: `.git` is a directory inside the worktree.
-    own = (worktree / marker.removeprefix("gitdir:").strip()).resolve()
+    # Only the line ending is not part of the path, which can itself end in a space.
+    own = (worktree / marker.removeprefix("gitdir: ").rstrip("\r\n")).resolve()
     try:
         shared = (own / "commondir").read_text(encoding="utf-8", errors="surrogateescape")
     except OSError:
         return [own]
-    return [own, (own / shared.strip()).resolve()]
+    return [own, (own / shared.rstrip("\r\n")).resolve()]
 
 
 def _sandbox_settings(context: dict[str, Any], scratch: Path) -> dict[str, Any]:
@@ -88,8 +88,13 @@ def confined(context: dict[str, Any]) -> Iterator[tuple[list[str], dict[str, str
         yield ["--permission-mode", "dontAsk"], environment
         return
     parent = SHORT_TEMP if os.path.isdir(SHORT_TEMP) else None
-    scratch = Path(tempfile.mkdtemp(prefix="ap-", dir=parent)).resolve()
     try:
+        # Unlike a plain `rmtree`, this also removes read-only directories that a command left.
+        holder = tempfile.TemporaryDirectory(prefix="ap-", dir=parent, ignore_cleanup_errors=True)
+    except OSError as exc:
+        raise ReviewerError(f"cannot create a scratch directory: {exc}") from exc
+    with holder as name:
+        scratch = Path(name).resolve()
         # These tools write to the worktree by default, and fail when they cannot. Pytest
         # only warns, which fails a project that turns warnings into errors.
         ignored = "-W ignore::pytest.PytestCacheWarning"
@@ -102,8 +107,12 @@ def confined(context: dict[str, Any]) -> Iterator[tuple[list[str], dict[str, str
         )
         settings = json.dumps(_sandbox_settings(context, scratch))
         yield ["--permission-mode", "dontAsk", "--settings", settings], environment
-    finally:
-        shutil.rmtree(scratch, ignore_errors=True)
+
+
+#: How a failed command's result starts when its sandbox did not: with a message from
+#: bubblewrap, or from the helper that Claude Code runs inside bubblewrap. Ubuntu's AppArmor
+#: restriction can let the first start and stop the second.
+SANDBOX_FAILURES = ("Exit code 1\nbwrap: ", "Exit code 1\napply-seccomp: ")
 
 
 def _result_text(content: object) -> str:
@@ -118,7 +127,7 @@ def require_working_sandbox(output: str) -> None:
     """Raise if the CLI's event stream shows that the sandbox could not start.
 
     ``failIfUnavailable`` checks that bubblewrap is installed, not that the kernel or the
-    container lets it run. If it cannot, every command fails, and a review that ran none
+    container lets the sandbox run. If it cannot, every command fails, and a review that ran none
     can still report no findings.
     """
     for line in output.splitlines():
@@ -132,7 +141,7 @@ def require_working_sandbox(output: str) -> None:
             if not isinstance(block, dict) or block.get("type") != "tool_result":
                 continue
             text = _result_text(block.get("content"))
-            if block.get("is_error") and text.startswith("Exit code 1\nbwrap: "):
+            if block.get("is_error") and text.startswith(SANDBOX_FAILURES):
                 detail = text.splitlines()[1]
                 raise ReviewerError(f"Claude Code's sandbox could not start: {detail}")
 

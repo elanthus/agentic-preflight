@@ -812,7 +812,7 @@ The configuration file, the review submission, and the attestation schema are un
 ## The Claude reviewer runs its commands in a sandbox
 
 The packaged and example Claude reviewers now run Bash in Claude Code's sandbox, with `--permission-mode dontAsk` instead of `plan`.
-A command can write only to a scratch directory that belongs to the call, and cannot use the network.
+A command can write only to a scratch directory that belongs to the call, and to any directory that your user or managed Claude Code settings allow outside the worktree. It cannot use the network.
 [Independent review](docs/independent-review.md#what-a-reviewers-commands-can-change) lists the limits.
 
 - On Linux and WSL2, the reviewer now needs `bubblewrap` and `socat`. Without a working sandbox the review fails, where it used to run without one. Install both before you upgrade a machine or CI job that runs the Claude reviewer. A Docker container with default options does not let `bubblewrap` start, so the reviewer fails there even with both installed.
