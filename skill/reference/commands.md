@@ -1483,7 +1483,9 @@ checks, `[review.contracts] planner_command`); `review run` and `review compare`
 start it. Not for you to call in a workflow — follow `next.command` instead.
 
 It reads the review `context` data object as JSON on stdin and shells out to the
-provider CLI: `claude -p --output-format stream-json` or `codex exec --json`. It prints
+provider CLI: `claude -p --output-format stream-json` or `codex exec --json`. The provider
+runs its commands in its own sandbox, which the Claude CLI does not have on native Windows;
+on Linux it needs `bubblewrap` and `socat`, and the review fails without them. It prints
 one strict `ReviewSubmission` JSON line on stdout, or, when the context has `section:
 "contracts"`, one contract plan. It prints no JSON envelope. It exits 0 on success, after
 one `agentic_preflight_reviewer` JSON line on stderr that names the provider, the model,

@@ -805,9 +805,24 @@ Run schema 2, attestation schema 7, and fingerprint version 2 are unchanged.
 Like `hook-check`, it prints no JSON envelope and keeps Click's usage output and exit code 2 on a usage error.
 Its stdout, stderr, exit codes, and `AP_*` environment variables are those of the former example wrappers.
 Unlike them, it reads its own stdin and writes its own stdout and stderr as UTF-8 rather than in the locale encoding, which matters on Windows. The packaged reviewer and the current example wrappers also send the prompt to the provider CLI as UTF-8 and decode its output as UTF-8, replacing undecodable bytes, where earlier wrappers used the locale encoding. An unwritable `AP_REVIEWER_EVENTS_FILE` now fails the review with the one-line diagnostic instead of a traceback. Like them, it does not need Git: commands in the `reviewer` group skip the Git version check.
-It passes the same provider CLI options as the example wrappers, including `--safe-mode` and `--setting-sources user` for Claude and `project_doc_max_bytes=0` and `--ignore-rules` for Codex.
+It passes the same provider CLI options as the example wrappers, including `--safe-mode`, `--setting-sources user`, and `--tools Bash,Read` for Claude and `project_doc_max_bytes=0` and `--ignore-rules` for Codex.
 The example wrappers in `docs/examples/reviewers/` stay as deprecated standard-library copies for one release. A test keeps them identical to the packaged reviewer, and they still run with `python3 -S -B`.
 The configuration file, the review submission, and the attestation schema are unchanged.
+
+## The Claude reviewer runs its commands in a sandbox
+
+The packaged and example Claude reviewers now run Bash in Claude Code's sandbox, with `--permission-mode dontAsk` instead of `plan`.
+A command can write only to a scratch directory that belongs to the call, and to any directory that your user or managed Claude Code settings allow outside the worktree. It cannot use the network.
+[Independent review](docs/independent-review.md#what-a-reviewers-commands-can-change) lists the limits.
+
+- On Linux and WSL2, the reviewer now needs `bubblewrap` and `socat`. Without a working sandbox the review fails, where it used to run without one. Install both before you upgrade a machine or CI job that runs the Claude reviewer. A Docker container with default options does not let `bubblewrap` start, so the reviewer fails there even with both installed.
+- On native Windows, where Claude Code has no sandbox, the reviewer can run only read-only commands and those that your own Claude Code settings allow. It can no longer run tests.
+- A command that writes to the worktree or to your home directory now fails inside the review. `uv run` is one, because it locks its cache.
+- The options were checked against Claude Code 2.1.311. An older version can ignore a setting that it does not know. Update the CLI.
+- A wrapper that you copied from an earlier release keeps its old behavior until you copy it again.
+
+The reviewer's environment variables, output, and exit codes are unchanged.
+The Codex reviewer already used a read-only sandbox and is unchanged.
 
 ## The baseline check runs outside the Git directory
 
