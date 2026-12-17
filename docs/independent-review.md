@@ -124,7 +124,7 @@ The Claude reviewer defaults to `claude-sonnet-5` with `high` effort.
 It passes `--effort high`.
 These defaults do not claim comparative quality.
 
-The reviewer's other CLI flags were checked against the local help output of Codex CLI 0.163.0 and Claude Code 2.1.292 on 2026-11-01.
+The reviewers' CLI flags were checked against the local help output of Codex CLI 0.163.0 on 2026-11-01 and of Claude Code 2.1.311 on 2026-12-16.
 This confirms flag availability, not a minimum-version requirement or an end-to-end model evaluation.
 Claude Code 2.1.292 can emit system events after its `result` event in `stream-json`.
 The shared parser reads findings from the last `result` envelope, rather than assuming the final event contains the answer.

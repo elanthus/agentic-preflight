@@ -90,9 +90,9 @@ Reviewer metadata remains outside stage evidence in this step.
 
 ## Follow-up: confined commands
 
-In a 582-review evaluation, Claude reviews installed packages, wrote to the home directory,
-and edited the worktree, because plan mode does not stop Bash from writing. Five reviews
-also failed the worktree guard on Python bytecode. The Claude reviewer now runs Bash in the
+Plan mode does not stop Bash from writing. Claude reviews were seen to install packages,
+write to the home directory, and edit the worktree, and some failed the worktree guard on
+Python bytecode that their own checks left behind. The Claude reviewer now runs Bash in the
 CLI's own sandbox, with the worktree read-only and one scratch directory for each call.
 
 A disposable copy of the worktree was considered and not used. It would hide a stray file
