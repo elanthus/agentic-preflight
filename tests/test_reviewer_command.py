@@ -713,3 +713,70 @@ def test_reviewer_run_failures_are_visible_in_the_review_log(
     assert result["state"] == "REVIEW_COMMAND_RED"
     logged = Path(result["data"]["log_path"]).read_text(encoding="utf-8")
     assert expected in logged
+
+
+def _tool_events(count):
+    """Provider events that quote source code, most of whose braces open no JSON object."""
+    code = "def f(x):\n    d = {'a': {x: 1}}\n    return f'{d}'\n" * 60
+    event = {"type": "user", "message": {"content": [{"type": "tool_result", "content": code}]}}
+    return [json.dumps(event)] * count
+
+
+@pytest.fixture
+def decoded(monkeypatch):
+    """The start of each decode: work, not seconds, so a loaded machine cannot fail a test."""
+    starts = []
+    real = json.JSONDecoder.raw_decode
+
+    def counting(self, text, idx=0):
+        starts.append(idx)
+        return real(self, text, idx)
+
+    monkeypatch.setattr(json.JSONDecoder, "raw_decode", counting)
+    return starts
+
+
+def test_reading_a_stream_decodes_each_event_once(decoded):
+    result = json.dumps({"type": "result", "result": '{"findings":[]}'})
+    stream = "\n".join([*_tool_events(50), result])
+
+    objects = common._json_objects(stream)
+
+    assert len(objects) == len(decoded) == 51
+    assert objects[-1]["type"] == "result"
+
+
+def test_braces_that_cannot_open_an_object_are_not_decoded(decoded):
+    assert common._json_objects("d = {'a': {x: 1}}\n" * 50) == []
+    assert decoded == []
+
+
+def test_a_failed_read_does_not_grow_with_the_text_before_it(decoded):
+    """``JSONDecodeError`` counts the lines before its position."""
+    assert common._json_objects('{"k": x}\n' * 2000 + '{"k": 1}') == [{"k": 1}]
+    assert len(decoded) == 2001
+    assert max(decoded) < common._MAX_READ_TEXT + 10
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ('prose {not json} {"a": 1} more {"b": {"c": 2}} end', [{"a": 1}, {"b": {"c": 2}}]),
+        ('[{"type": "system"}, {"type": "result"}]', [{"type": "system"}, {"type": "result"}]),
+        ('```json\n{\n  "findings": []\n}\n```', [{"findings": []}]),
+        ('{"cut": {"a": 1}, ', [{"a": 1}]),
+        ("{ } {'a': 1} {", [{}]),
+        ("no object", []),
+    ],
+)
+def test_objects_are_found_in_prose_arrays_and_truncated_output(text, expected):
+    assert common._json_objects(text) == expected
+
+
+def test_a_result_nested_in_a_later_event_is_not_the_answer():
+    answer = {"type": "result", "result": '{"findings":[{"title":"x"}]}'}
+    later = {"type": "system", "detail": {"type": "result", "result": '{"findings":[]}'}}
+
+    stream = "\n".join(json.dumps(event) for event in (answer, later))
+
+    assert common.extract_findings(stream) == [{"title": "x"}]

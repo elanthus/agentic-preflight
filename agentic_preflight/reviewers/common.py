@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -21,6 +22,8 @@ class ReviewerError(RuntimeError):
 
 SEVERITIES = ("critical", "high", "medium", "low")
 ACTIONS = ("auto_fix", "ask_user", "no_op")
+_MAX_READ_TEXT = 4096
+_OBJECT_START = re.compile(r'\{(?=\s*["}])')
 
 
 def read_context() -> dict[str, Any]:
@@ -229,19 +232,28 @@ def run_cli(argv: list[str], prompt: str) -> subprocess.CompletedProcess[str]:
 
 
 def _json_objects(text: str) -> list[dict[str, Any]]:
-    """Every JSON object in ``text``, ordered by where it ends, outermost last on ties."""
+    """Every outermost JSON object in ``text``, in order.
+
+    The scan continues after each object it reads, never inside it, so its time grows with
+    the length of a provider's event stream, not with the braces in the code it quotes.
+    """
     decoder = json.JSONDecoder()
-    candidates: list[tuple[int, int, dict[str, Any]]] = []
-    for index, char in enumerate(text):
-        if char != "{":
-            continue
+    objects: list[dict[str, Any]] = []
+    # Only a string or ``}`` can follow the brace that opens an object, so most braces of
+    # quoted code are never read. A failed read counts the lines before it, so the text
+    # before one is dropped, but not each time, because that copies the text after it.
+    start = _OBJECT_START.search(text)
+    while start is not None:
         try:
-            value, length = decoder.raw_decode(text[index:])
+            value, end = decoder.raw_decode(text, start.start())
         except json.JSONDecodeError:
-            continue
-        if isinstance(value, dict):
-            candidates.append((index + length, -index, value))
-    return [value for _, _, value in sorted(candidates, key=lambda item: item[:2])]
+            end = start.start() + 1
+            if end > _MAX_READ_TEXT:
+                text, end = text[end:], 0
+        else:
+            objects.append(value)
+        start = _OBJECT_START.search(text, end)
+    return objects
 
 
 def _last_json_object(text: str) -> dict[str, Any] | None:
