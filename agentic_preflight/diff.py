@@ -13,7 +13,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass, field
-from functools import cached_property
+from functools import cached_property, lru_cache
 from pathlib import Path
 
 from . import gitx
@@ -53,6 +53,7 @@ def path_matches(path: str, pattern: str) -> bool:
     return any(_matches_pieces(path, pieces) for pieces in _fnmatch_attempts(pattern))
 
 
+@lru_cache(maxsize=1024)
 def _fnmatch_attempts(pattern: str) -> tuple[tuple[str, ...], ...]:
     """The attempts ``path_matches`` tries, in order, as ``fnmatchcase`` pieces.
 

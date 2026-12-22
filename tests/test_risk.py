@@ -77,6 +77,46 @@ def test_path_policy_classifies_risk_without_using_diff_size():
     assert medium.level is RiskLevel.MEDIUM
 
 
+@pytest.mark.parametrize(
+    ("pattern", "path", "covered"),
+    [
+        ("Dockerfile", "Dockerfile", True),
+        ("Dockerfile", "services/api/Dockerfile", True),
+        ("Dockerfile", "services/Dockerfile.md", False),
+        ("infra", "infra/main.tf", True),
+        ("infra", "teams/infra/main.tf", True),
+        ("infra", "infrastructure/main.tf", False),
+        ("src/auth", "src/auth/login.py", True),
+        ("src/auth", "src/authors.py", False),
+        ("src/auth", "lib/src/auth/login.py", False),
+        ("src/*/keys", "src/api/keys/prod.pem", True),
+        ("**/secrets", "a/secrets/x.txt", True),
+        ("**/secrets", "secrets/x.txt", True),
+        ("src/auth/", "src/auth/login.py", True),
+        ("**/secrets/", "secrets/x.txt", True),
+        ("**/secrets/", "a/secrets/x.txt", True),
+        ("**/secrets/", "secrets.txt", False),
+        ("test_*.py", "tests/test_a.py", True),
+        ("src/auth/**", "src/auth/login.py", True),
+    ],
+)
+@pytest.mark.parametrize("field", ["human_review_paths", "high_risk_paths", "medium_risk_paths"])
+def test_a_policy_pattern_covers_directories_and_bare_names(field, pattern, path, covered):
+    result = _assess([path], policy=PolicySection(**{field: [pattern]}))
+    assert [reason.pattern for reason in result.reasons] == ([pattern] if covered else [])
+
+
+def test_a_trusted_path_covers_its_directory_but_a_root_reviewer_stays_exact():
+    review = ReviewSection(command="python3 review.py", trusted_paths=["prompts"])
+
+    def covered(path):
+        return _assess([path], review=review).requires_human_review
+
+    assert covered("prompts/review.md")
+    assert covered("review.py")
+    assert not covered("docs/examples/review.py")
+
+
 def test_human_review_path_forces_a_human_verdict():
     result = _assess(
         [".github/workflows/ci.yml"],

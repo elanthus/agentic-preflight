@@ -695,3 +695,29 @@ def test_review_compare_refusal_does_not_echo_a_copied_value(feature_repo, tmp_p
     assert refused["error"]["code"] == "invalid_findings"
     assert "title" in refused["error"]["message"]
     assert COPIED_VALUE not in json.dumps(refused)
+
+
+def test_a_root_reviewer_from_the_user_file_protects_only_that_file():
+    from agentic_preflight.config import Config
+    from agentic_preflight.public_config import local_policy
+    from agentic_preflight.risk import assess
+
+    cfg = Config.model_validate({"review": {"command": "python3 review.py"}})
+    run = make_run().model_copy(
+        update={
+            "config_snapshot": cfg.model_dump(mode="json"),
+            "user_config_sections": ["review"],
+        }
+    )
+
+    def human(path, config):
+        return assess(
+            [path],
+            [],
+            policy=config.policy,
+            review=config.review,
+            docs_blocking_severities=[],
+        ).requires_human_review
+
+    for path, expected in (("review.py", True), ("docs/review.py", False)):
+        assert human(path, cfg) is human(path, local_policy(run)) is expected

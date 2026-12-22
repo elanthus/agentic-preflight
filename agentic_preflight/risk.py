@@ -17,7 +17,7 @@ from __future__ import annotations
 import posixpath
 import re
 import shlex
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Collection, Iterable, Iterator, Sequence
 from pathlib import PureWindowsPath
 from typing import Literal
 
@@ -306,10 +306,37 @@ def reviewer_patterns(review: ReviewSection) -> list[str]:
     return _unique(patterns)
 
 
-def _path_reasons(paths: list[str], patterns: list[str], *, kind: RiskReasonKind, level: RiskLevel):
+def policy_path_matches(path: str, pattern: str) -> bool:
+    """Whether a pattern that a person wrote to protect paths covers ``path``.
+
+    ``path_matches`` reads a pattern without a wildcard as one exact path. As in
+    ``.gitignore``, a pattern here also covers everything under a directory that it
+    names, and one with no ``/`` matches at any depth. That can only add risk.
+    ``[diff] exclude`` keeps the exact reading, because there a wider match would
+    leave more of the change unreviewed.
+    """
+    if path_matches(path, pattern):
+        return True
+    if pattern.endswith("/"):
+        # ``path_matches`` tries ``**/dir/`` only below the root.
+        return path_matches(path, f"{pattern}**")
+    nested = pattern if "/" in pattern else f"**/{pattern}"
+    return path_matches(path, nested) or path_matches(path, f"{nested}/**")
+
+
+def _path_reasons(
+    paths: list[str],
+    patterns: list[str],
+    *,
+    kind: RiskReasonKind,
+    level: RiskLevel,
+    exact: Collection[str] = (),
+) -> Iterator[RiskReason]:
+    """Name each path that a pattern covers. Patterns in ``exact`` match only as written."""
     for path in sorted(set(paths)):
         for pattern in patterns:
-            if path_matches(path, pattern):
+            matches = path_matches if pattern in exact else policy_path_matches
+            if matches(path, pattern):
                 yield RiskReason(kind=kind, level=level, path=path, pattern=pattern)
 
 
@@ -327,12 +354,16 @@ def assess(
     count as human-review paths. Pass the same configuration that ``policy`` comes
     from, so a verifier judges a branch by the reviewer its protected base names.
     """
+    written = [*policy.human_review_paths, *review.trusted_paths]
+    protected = _unique([*written, *reviewer_patterns(review)])
     reasons = [
         *_path_reasons(
             changed_files,
-            _unique([*policy.human_review_paths, *reviewer_patterns(review)]),
+            protected,
             kind="human_review_path",
             level=RiskLevel.HIGH,
+            # The reviewer command names these paths, so ``review.py`` is the root file.
+            exact=set(protected) - set(written),
         ),
         *_path_reasons(
             changed_files,

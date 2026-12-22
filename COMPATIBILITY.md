@@ -1139,3 +1139,15 @@ New events: `published_branch_rewritten`, with the same `ref` and `sha`, and `ru
 In `reusable` mode, a `start` that cannot lease the runner still exits 4 (`needs_human`), but it now stops before it creates a run record, so the envelope has no `run_id`.
 Its `data` holds `worktree_path` and, when the holding run is known, `conflicting_run_id`; `next.command` is `agentic-preflight gc` or `agentic-preflight status --all`.
 The run schema, the note schema, and every digest are unchanged.
+
+## Policy patterns cover directories and bare names
+
+A pattern in `[policy]` or `[review] trusted_paths` used to match only the paths that it spelled out.
+It now also covers every path under a directory that it matches, and a pattern with no `/` matches at any depth.
+For example, `src/auth` covers `src/auth/login.py`, and `Dockerfile` and `test_*.py` match in subdirectories.
+A pattern can match more paths than before, never fewer, so a change can be classified at a higher risk and need the configured approval, or need command review through `require_command_for`.
+This includes the bare names that `init` writes, `.agentic-preflight.toml` and `CODEOWNERS`: a copy in a test fixture is now a human-review path.
+A pattern with no `/` cannot be limited to the repository root.
+Matching patterns appear in the policy entries of `data.grounding`. For a branch with a newly matched path, `grounding_sha256` changes, so review and docs evidence recorded before the upgrade is not reused and those stages run again.
+The protected verifier classifies risk with its own version, so upgrade the local CLI and the verifier together.
+`[diff] exclude`, `[docs]`, and `[context]` patterns match as before.
