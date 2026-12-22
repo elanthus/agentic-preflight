@@ -240,6 +240,7 @@ A failed baseline setup is reported as a setup failure. It is not evidence that 
 
 Setup runs through the stage runner with the `[stage] timeout_seconds` limit.
 On timeout, the whole process group is killed and the result is exit 124.
+A service that setup starts in the background is left running for the later stages. Agentic Preflight never stops it, so stop it yourself when the run is over.
 Initial setup output is redacted like stage output. It is written to `setup.txt` in the run's log directory.
 A failed setup envelope reports `timed_out`, `log_path`, and the tail of the output.
 A setup command that writes to a copied file fails, and its output is withheld.

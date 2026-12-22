@@ -531,6 +531,9 @@ It does not retry indefinitely.
 When `timeout_seconds` expires, the stage's whole process group is killed and the stage exits 124.
 The output captured before the timeout is kept, and it ends with a `[timed out after ...]` line.
 A descendant process that left the process group cannot keep the stage open.
+On macOS and Linux, processes that a stage or review command leaves in its group when it exits get one second to finish and are then killed. The output says so, and the command's exit code still decides the stage.
+Windows cannot find them once the command has exited, so they keep running there.
+This applies to every command that a run executes except `[worktree] setup_command`, which may start a service for later stages.
 
 Each captured stream keeps at most 8 MiB.
 Longer output keeps its first and last 4 MiB around an `[output truncated: N bytes omitted]` line.

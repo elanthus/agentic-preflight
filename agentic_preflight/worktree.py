@@ -451,11 +451,13 @@ def run_setup(
     through the stage runner, so an unrunnable command is a failed result and a
     timeout kills the whole process group and reports exit 124 with the output
     captured so far. A write to any of ``guarded_files`` sets
-    ``copied_files_changed`` on the result.
+    ``copied_files_changed`` on the result. A service that setup starts in the
+    background keeps running, because the later stages may need it.
     """
     return shellstage.run_stage(
         worktree_path,
         command,
         timeout_seconds=timeout_seconds,
         guarded_files=guarded_files,
+        keep_background=True,
     )
