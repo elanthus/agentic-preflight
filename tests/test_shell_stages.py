@@ -1674,7 +1674,8 @@ def _group_alive(pgid: int) -> bool:
 def _wait_for_group_exit(pgid: int, seconds: float = 3.0) -> bool:
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
-        if not _group_alive(pgid):
+        # In a container whose PID 1 collects nobody, killed members stay in the group.
+        if not _group_alive(pgid) or shellstage._only_dead_members(pgid):
             return True
         time.sleep(0.05)
     return False
@@ -1699,6 +1700,86 @@ def test_a_timed_out_stage_returns_promptly_and_kills_its_process_group(tmp_path
     assert result.timed_out
     assert "[timed out after 1s]" in result.output
     assert _wait_for_group_exit(groups[0])
+
+
+def _record_groups(monkeypatch) -> list[int]:
+    """Record the process group of each command that ``run_stage`` starts."""
+    groups: list[int] = []
+    real_popen = subprocess.Popen
+
+    def recording_popen(*args, **kwargs):
+        process = real_popen(*args, **kwargs)
+        groups.append(process.pid)
+        return process
+
+    monkeypatch.setattr(shellstage.subprocess, "Popen", recording_popen)
+    return groups
+
+
+@posix_only
+@pytest.mark.parametrize("exit_code", [0, 3])
+def test_a_finished_stage_stops_the_processes_it_left_running(tmp_path, monkeypatch, exit_code):
+    groups = _record_groups(monkeypatch)
+    monkeypatch.setattr(shellstage, "_LEFTOVER_GRACE_SECONDS", 0.1)
+
+    result = shellstage.run_stage(tmp_path, f"sh -c 'sleep 60 & echo done; exit {exit_code}'")
+
+    assert (result.exit_code, result.timed_out) == (exit_code, False)
+    assert result.output.startswith("done\n")
+    assert result.output.endswith("[agentic-preflight] stopped processes the command left running")
+    assert _wait_for_group_exit(groups[0])
+
+
+@posix_only
+def test_a_leftover_process_that_is_finishing_is_not_killed(tmp_path, monkeypatch):
+    # Long enough that a loaded machine cannot reach it. The wait ends with the process.
+    monkeypatch.setattr(shellstage, "_LEFTOVER_GRACE_SECONDS", 30)
+    result = shellstage.run_stage(tmp_path, "sh -c '(sleep 0.2; echo late > late.txt) & echo done'")
+
+    assert result.output == "done\n"
+    assert (tmp_path / "late.txt").read_text(encoding="utf-8") == "late\n"
+
+
+@posix_only
+@pytest.mark.parametrize(
+    ("stats", "dead"),
+    [
+        ({"11": "11 (sh) Z 1 77 77 0", "12": "12 (a) b) X 1 77 77 0"}, True),
+        ({"11": "11 (sh) Z 1 77 77 0", "12": "12 (sleep) S 1 77 77 0"}, False),
+        ({"11": "11 (sleep) S 1 78 78 0"}, False),
+        ({"11": ""}, False),
+        ({}, False),
+    ],
+    ids=["all-exited", "one-alive", "another-group", "unreadable", "no-proc"],
+)
+def test_exited_members_of_a_group_are_told_from_live_ones(tmp_path, stats, dead):
+    for pid, text in stats.items():
+        write(tmp_path, f"{pid}/stat", text)
+    assert shellstage._only_dead_members(77, tmp_path) is dead
+
+
+@posix_only
+def test_a_group_of_exited_processes_is_not_reported_as_stopped(tmp_path, monkeypatch):
+    """In a container whose PID 1 collects nobody, ``killpg`` still finds them."""
+    signals = []
+    monkeypatch.setattr(shellstage.os, "killpg", lambda group, number: signals.append(number))
+    monkeypatch.setattr(shellstage, "_only_dead_members", lambda group: True)
+
+    result = shellstage.run_stage(tmp_path, "echo done")
+
+    assert (result.output, signals) == ("done\n", [0])
+
+
+@posix_only
+def test_setup_may_leave_a_service_running(tmp_path, monkeypatch):
+    groups = _record_groups(monkeypatch)
+    try:
+        result = worktree.run_setup(tmp_path, "sh -c 'sleep 60 & echo ready'")
+        assert result.output == "ready\n"
+        assert _group_alive(groups[0])
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(groups[0], signal.SIGKILL)
 
 
 @posix_only

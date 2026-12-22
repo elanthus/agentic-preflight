@@ -1139,3 +1139,11 @@ New events: `published_branch_rewritten`, with the same `ref` and `sha`, and `ru
 In `reusable` mode, a `start` that cannot lease the runner still exits 4 (`needs_human`), but it now stops before it creates a run record, so the envelope has no `run_id`.
 Its `data` holds `worktree_path` and, when the holding run is known, `conflicting_run_id`; `next.command` is `agentic-preflight gc` or `agentic-preflight status --all`.
 The run schema, the note schema, and every digest are unchanged.
+
+## Stages stop the processes they leave running
+
+On macOS and Linux, a process that a stage or review command left running in its process group used to outlive the command.
+It is now killed one second after the command exits.
+A service that the lint command started, for example, is no longer there for the test command.
+Start such a service in `[worktree] setup_command`, whose background processes are not stopped, or in its own session.
+Windows is unchanged.

@@ -42,6 +42,9 @@ _SCRATCH_REMOVAL_WAIT_SECONDS = 5.0
 _TASKKILL_TIMEOUT_SECONDS = 30
 # How long to wait for the killed process to be reaped after a timeout.
 _POST_KILL_WAIT_SECONDS = 3
+# How long processes that outlive a finished command may take to finish on their own,
+# such as a ``tee`` that is still writing its last lines, before they are killed.
+_LEFTOVER_GRACE_SECONDS = 1.0
 # Each captured stream keeps at most this many bytes: half from its start and
 # half from its end. A test run that prints gigabytes must not be held in
 # memory, written to the run's log, or redacted in full.
@@ -215,6 +218,10 @@ if sys.platform == "win32":
             with suppress(OSError):
                 process.kill()
 
+    def kill_leftover_processes(process: subprocess.Popen) -> bool:
+        """Do nothing: Windows cannot find the descendants of a process that has exited."""
+        return False
+
 else:
 
     def process_group_kwargs() -> dict:
@@ -274,6 +281,50 @@ else:
         except PermissionError:
             with suppress(ProcessLookupError):
                 process.kill()
+
+    def _only_dead_members(process_group: int, proc: Path = Path("/proc")) -> bool:
+        """Whether ``/proc`` shows that every member of the group has already exited.
+
+        Linux lets ``killpg`` succeed for a group of exited processes that nobody has
+        waited for. They last until PID 1 collects them, which in a container can be
+        never. ``False`` where there is no Linux ``/proc`` to read.
+        """
+        found = False
+        for entry in proc.glob("[0-9]*/stat"):
+            try:
+                # The command name is in parentheses and can itself contain any text.
+                fields = entry.read_text(encoding="utf-8", errors="replace").rpartition(")")[2]
+                state, _parent, group = fields.split()[:3]
+            except (OSError, ValueError):
+                continue  # The process went away while it was being read.
+            if group == str(process_group):
+                if state not in {"Z", "X"}:
+                    return False
+                found = True
+        return found
+
+    def kill_leftover_processes(process: subprocess.Popen) -> bool:
+        """Kill what a finished command left in its process group. Return whether any was.
+
+        The group outlives its leader, and its ID cannot name another process while a
+        member is left. A process that moved to its own session or group is not in it.
+        ``killpg`` with signal 0 raises when the group is empty (see
+        ``_kill_process_group`` for the two errors), so an ordinary command costs one
+        call. Exited members do not count: see ``_only_dead_members``.
+        """
+        deadline = time.monotonic() + _LEFTOVER_GRACE_SECONDS
+        try:
+            while True:
+                os.killpg(process.pid, 0)
+                if _only_dead_members(process.pid):
+                    return False
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(0.02)
+            _kill_process_group(process.pid)
+        except (ProcessLookupError, PermissionError):
+            return False
+        return True
 
 
 class TerminationGuard:
@@ -521,6 +572,7 @@ def run_stage(
     stdin_text: str | None = None,
     separate_stderr: bool = False,
     guarded_files: list[str] | tuple[str, ...] = (),
+    keep_background: bool = False,
 ) -> StageResult:
     """Run ``command`` in the worktree, killing the whole process group on timeout.
 
@@ -534,6 +586,10 @@ def run_stage(
     ``start_new_session`` puts the child in its own process group so that a
     test runner which spawns workers does not leave them orphaned when the
     timeout fires; killing only the direct child would strand them.
+
+    Processes that the command leaves in that group when it exits are killed too,
+    after a short grace period, unless ``keep_background`` is set. The exit code
+    is the command's own either way.
     """
     try:
         argv = command_plan.build_argv(
@@ -549,6 +605,7 @@ def run_stage(
         # cannot hold a pipe open and cost the output captured so far.
         with tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
             timed_out = False
+            stopped_leftovers = False
             try:
                 # The guard is entered before the child is started, so a signal
                 # that arrives while it starts still stops it.
@@ -578,6 +635,8 @@ def run_stage(
                         )
                     termination.bind(process)
                     process.communicate(input=stdin_text, timeout=timeout_seconds)
+                    if not keep_background:
+                        stopped_leftovers = kill_leftover_processes(process)
             except subprocess.TimeoutExpired:
                 timed_out = True
                 kill_process_tree(process)
@@ -594,6 +653,8 @@ def run_stage(
         output = stdout + stderr
         if timed_out:
             output += f"\n[timed out after {timeout_seconds}s]"
+        if stopped_leftovers:
+            output += "\n[agentic-preflight] stopped processes the command left running"
         result = StageResult(
             command=command,
             exit_code=124 if timed_out else process.returncode,
