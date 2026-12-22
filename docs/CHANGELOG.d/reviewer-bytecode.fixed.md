@@ -1,0 +1,1 @@
+- A Claude review no longer fails with `review command changed the worktree` because a check it ran left Python bytecode or a tool cache behind. The worktree is read-only to the reviewer's commands, and the caches of Ruff, mypy, and coverage.py go to its scratch directory.

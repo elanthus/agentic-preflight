@@ -50,6 +50,7 @@ The wrapper is a copy of the packaged reviewer that `tests/test_reviewer_example
 Under `uv run`, the editable install puts the repository root on `sys.path`, so Python imports a root `sitecustomize.py` into the reviewer at startup. That file is a human-review path.
 It also synchronizes the environment from `pyproject.toml` and `uv.lock`. Changes to those files rely on the required dependency audit, not on owner review.
 Install [Claude Code](https://docs.claude.com/en/docs/claude-code/setup) and sign in to an account that can use that model.
+On Linux and WSL2, also install `bubblewrap` and `socat`, which the reviewer's sandbox needs. See [What a reviewer's commands can change](docs/independent-review.md#what-a-reviewers-commands-can-change) for the limits on each platform.
 Each review uses that account's quota: a Claude subscription's usage limits, or API billing when `ANTHROPIC_API_KEY` is set.
 See [Independent review and agreement](docs/independent-review.md) for the reviewer and its environment variables.
 The push publishes the attestation with your branch.

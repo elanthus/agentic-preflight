@@ -110,6 +110,7 @@ command = "agentic-preflight reviewer run --provider claude"
 ```
 
 Use `--provider codex` for Codex.
+On Linux and WSL2, the Claude reviewer also needs `bubblewrap` and `socat`, and fails without them.
 This starts a fresh review process. It does not route work to the other coding session.
 See [independent review](https://github.com/elanthus/agentic-preflight/blob/v0.9.0/docs/independent-review.md) and [concurrent worktrees](https://github.com/elanthus/agentic-preflight/blob/v0.9.0/docs/worktree-modes.md#concurrent-source-worktrees).
 

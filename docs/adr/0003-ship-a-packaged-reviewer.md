@@ -87,3 +87,18 @@ the promised compatibility window. New retries, verification, and call-event
 format belong to the packaged command only. Finding validation reuses the core
 package's existing schemas; no model SDK or other dependency is added.
 Reviewer metadata remains outside stage evidence in this step.
+
+## Follow-up: confined commands
+
+Plan mode does not stop Bash from writing. Claude reviews were seen to install packages,
+write to the home directory, and edit the worktree, and some failed the worktree guard on
+Python bytecode that their own checks left behind. The Claude reviewer now runs Bash in the
+CLI's own sandbox, with the worktree read-only and one scratch directory for each call.
+
+A disposable copy of the worktree was considered and not used. It would hide a stray file
+from the guard, but it would not stop a write to the home directory or an installation.
+With the worktree read-only, there is no stray file to hide, and the guard stays as strict
+as before.
+
+The review fails where the sandbox should work but does not. Running without it would
+silently restore the behavior above.

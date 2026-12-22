@@ -167,7 +167,9 @@ def reviewer_effort(default: str) -> str:
     return effort
 
 
-def run_cli(argv: list[str], prompt: str) -> subprocess.CompletedProcess[str]:
+def run_cli(
+    argv: list[str], prompt: str, environment: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
     # A file owned by the eval harness survives wrapper/CLI failures and outer
     # timeouts. Never mix telemetry into the strict findings submission.
     # The provider pipe is UTF-8 whatever the locale, with errors="replace", so a
@@ -188,6 +190,7 @@ def run_cli(argv: list[str], prompt: str) -> subprocess.CompletedProcess[str]:
                 result = subprocess.run(
                     argv,
                     input=prompt,
+                    env=environment,
                     stdout=events,
                     stderr=subprocess.PIPE,
                     encoding="utf-8",
@@ -209,6 +212,7 @@ def run_cli(argv: list[str], prompt: str) -> subprocess.CompletedProcess[str]:
             result = subprocess.run(
                 argv,
                 input=prompt,
+                env=environment,
                 capture_output=True,
                 encoding="utf-8",
                 errors="replace",

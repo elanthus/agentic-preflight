@@ -259,6 +259,7 @@ def test_reviewer_wrapper_runs_end_to_end(
         assert argv[0] == "-p"
         assert "--safe-mode" in argv
         assert argv[argv.index("--setting-sources") + 1] == "user"
+        assert argv[argv.index("--tools") + 1] == "Bash,Read"
         assert argv[argv.index("--model") + 1] == "claude-sonnet-5"
         assert argv[argv.index("--effort") + 1] == "high"
     session = open_session(feature_repo)
