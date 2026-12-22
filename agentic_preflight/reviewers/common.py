@@ -22,6 +22,7 @@ class ReviewerError(RuntimeError):
 
 SEVERITIES = ("critical", "high", "medium", "low")
 ACTIONS = ("auto_fix", "ask_user", "no_op")
+_MAX_READ_TEXT = 4096
 _OBJECT_START = re.compile(r'\{(?=\s*["}])')
 
 
@@ -240,13 +241,15 @@ def _json_objects(text: str) -> list[dict[str, Any]]:
     objects: list[dict[str, Any]] = []
     # Only a string or ``}`` can follow the brace that opens an object, so most braces of
     # quoted code are never read. A failed read counts the lines before it, so the text
-    # before one is dropped.
+    # before one is dropped, but not each time, because that copies the text after it.
     start = _OBJECT_START.search(text)
     while start is not None:
         try:
             value, end = decoder.raw_decode(text, start.start())
         except json.JSONDecodeError:
-            text, end = text[start.start() + 1 :], 0
+            end = start.start() + 1
+            if end > _MAX_READ_TEXT:
+                text, end = text[end:], 0
         else:
             objects.append(value)
         start = _OBJECT_START.search(text, end)

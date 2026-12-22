@@ -753,9 +753,9 @@ def test_braces_that_cannot_open_an_object_are_not_decoded(decoded):
 
 def test_a_failed_read_does_not_grow_with_the_text_before_it(decoded):
     """``JSONDecodeError`` counts the lines before its position."""
-    assert common._json_objects('{"k": x}\n' * 50) == []
-    assert len(decoded) == 50
-    assert max(decoded) < 10
+    assert common._json_objects('{"k": x}\n' * 2000 + '{"k": 1}') == [{"k": 1}]
+    assert len(decoded) == 2001
+    assert max(decoded) < common._MAX_READ_TEXT + 10
 
 
 @pytest.mark.parametrize(
