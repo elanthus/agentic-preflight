@@ -695,3 +695,40 @@ def test_review_compare_refusal_does_not_echo_a_copied_value(feature_repo, tmp_p
     assert refused["error"]["code"] == "invalid_findings"
     assert "title" in refused["error"]["message"]
     assert COPIED_VALUE not in json.dumps(refused)
+
+
+@pytest.mark.parametrize(
+    ("command", "path", "expected"),
+    [
+        ("python3 review.py", "review.py", ["review.py"]),
+        ("python3 review.py", "docs/review.py", []),
+        ("python3 -m reviewer", "reviewer.py", ["reviewer.py"]),
+        ("python3 -m reviewer", "reviewer.py/x", []),
+        ("python3 tools/review.py", "tools/lib.py", ["tools/**"]),
+        ("python3 tools/review.py", "docs/tools/lib.py", []),
+    ],
+)
+def test_a_redacted_reviewer_protects_exactly_what_the_real_one_does(command, path, expected):
+    from agentic_preflight.config import Config
+    from agentic_preflight.public_config import local_policy
+    from agentic_preflight.risk import assess
+
+    cfg = Config.model_validate({"review": {"command": command}})
+    run = make_run().model_copy(
+        update={
+            "config_snapshot": cfg.model_dump(mode="json"),
+            "user_config_sections": ["review"],
+        }
+    )
+
+    def patterns(config):
+        result = assess(
+            [path],
+            [],
+            policy=config.policy,
+            review=config.review,
+            docs_blocking_severities=[],
+        )
+        return [reason.pattern for reason in result.reasons]
+
+    assert patterns(cfg) == patterns(local_policy(run)) == expected

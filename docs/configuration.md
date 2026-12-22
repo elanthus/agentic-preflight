@@ -600,7 +600,7 @@ Thus, risk classification treats the reviewer's own files as human-review paths,
   The example wrappers, for instance, import `_reviewer_common.py` from their own directory.
   A path at the repository root is protected as that file, or as that directory if it is one.
   Its sibling files are not protected, because that would cover the whole repository. List any module that a root-level reviewer imports in `trusted_paths`, or move the reviewer into its own directory.
-- Every pattern in `trusted_paths`. Patterns are repository-relative globs with the same matching and restrictions as `[policy]`.
+- Every pattern in `trusted_paths`. Patterns have the same matching and restrictions as [`[policy]`](#deterministic-risk-policy-policy).
 
 A change to any of these paths is high risk, so it goes through the configured `[approval] mode` before merge.
 The hosted approval check and attestation verification use the `[review]` section committed at the protected base, so a branch cannot point the command elsewhere to escape the rule.
@@ -652,7 +652,17 @@ It never makes a small change safe or a large change dangerous.
 - `high_risk_paths` assigns high risk. Every high-risk result uses the configured approval mode before merge. It does not require a person to perform the push.
 - `medium_risk_paths` assigns medium risk. Unmatched changes start at low risk.
 
-Patterns are repository-relative. They use the same gitignore-like glob matching as `[diff] exclude`.
+Patterns are repository-relative globs. A pattern covers more here than in `[diff] exclude`:
+
+- A pattern that names a directory covers everything under it. `infra`, `infra/`, and `infra/**` all cover `infra/main.tf`.
+- A pattern with no `/` matches at any depth. `Dockerfile` covers `services/api/Dockerfile`.
+- Any other pattern starts at the repository root. `src/auth` does not cover `lib/src/auth/login.py`.
+  A pattern that ends in `/`, such as `src/auth/`, matches that directory at any depth.
+
+A pattern cannot be limited to the repository root when it has no `/`: a leading `/` is not accepted.
+In a character class, `!` negates and `^` does not: write `[!a]`, not `[^a]`.
+
+In `[diff] exclude`, a pattern with no wildcard and no final `/` names one exact path, so a short pattern cannot leave a whole directory unreviewed.
 Absolute paths and `..` are rejected.
 When several patterns match, the highest risk wins.
 
