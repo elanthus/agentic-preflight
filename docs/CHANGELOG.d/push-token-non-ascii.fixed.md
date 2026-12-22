@@ -1,0 +1,1 @@
+- `push --confirm` with a token that contains a non-ASCII character, such as a pasted curly quote, is now refused as a wrong token (exit 5, `needs_confirm`). Before, it failed with an internal error. Nothing was pushed in either case.

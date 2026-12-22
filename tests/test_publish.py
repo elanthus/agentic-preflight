@@ -121,6 +121,18 @@ def test_push_rejects_missing_and_wrong_tokens_without_changing_state(verified):
     assert status["data"]["gate_token"] == token
 
 
+@pytest.mark.parametrize("supplied", ["ab\u2019cd", "\udcff"], ids=["smart-quote", "undecodable"])
+def test_a_token_that_is_not_ascii_is_a_wrong_token(verified, bare_remote, supplied):
+    token = verified.run("gate")["data"]["token"]
+    remote_refs = git("show-ref", cwd=bare_remote)
+
+    env = verified.run("push", "--confirm", supplied, expect=ExitCode.NEEDS_CONFIRM)
+
+    assert env["error"]["code"] == "needs_confirm"
+    assert git("show-ref", cwd=bare_remote) == remote_refs
+    assert verified.run("status")["data"]["gate_token"] == token
+
+
 @pytest.mark.parametrize("entry", ["gate", "status", "missing_token", "wrong_token"])
 def test_standing_authorization_guidance_survives_gate_and_recovery(
     verified, feature_repo, bare_remote, entry
