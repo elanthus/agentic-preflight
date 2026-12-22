@@ -53,7 +53,7 @@ class ScriptedAgent:
             payload, code = self._run_click(list(argv))
 
         assert code == expect, (
-            f"`agentic-preflight {' '.join(argv)}` exited {code}, expected {expect}; "
+            f"`agentic-preflight {' '.join(argv)!a}` exited {code}, expected {expect}; "
             f"envelope: {json.dumps(payload, indent=2)}"
         )
         coverage = payload.get("data", {}).get("review_coverage", {})

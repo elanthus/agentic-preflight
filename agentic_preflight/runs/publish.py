@@ -576,4 +576,8 @@ def token_matches(expected: str | None, supplied: str | None) -> bool:
     """Return whether a supplied token matches the expected one."""
     if not expected or not supplied:
         return False
-    return secrets.compare_digest(expected, supplied)
+    # Bytes, because ``compare_digest`` raises for a non-ASCII ``str``. ``surrogatepass``
+    # covers an argument that was not valid text.
+    return secrets.compare_digest(
+        expected.encode("utf-8", "surrogatepass"), supplied.encode("utf-8", "surrogatepass")
+    )
