@@ -811,6 +811,17 @@ Deletions, tags, the attestation notes ref, evidence refs, and pushes of a commi
 The exit codes, the reason codes, and the hook decision lines are unchanged. Behavior in a SHA-1 repository is unchanged.
 Run schema 2, attestation schema 7, and fingerprint version 2 are unchanged.
 
+## The pre-push hook blocks on an invalid configuration
+
+Before this release, the hook allowed every push when a configuration file could not be parsed or validated.
+It now blocks an update that has no valid attestation or that rewrites history, with exit code 10, and names the file and the problem.
+Verified commits, tags, deletions, the notes and evidence refs, and commits that the remote already has still pass.
+The user configuration, `~/.config/agentic-preflight/config.toml`, counts too, so a mistake there affects every repository that has the hook.
+A key that this version does not know makes a file not valid.
+That includes the removed `[hook] enabled` key, and a key that only a newer version knows, so upgrade the tool in each clone before you commit a new key.
+The hook decision log has the new reason code `config_invalid`.
+A reader that expects the earlier codes must accept it.
+
 ## Packaged command reviewer
 
 `agentic-preflight reviewer run --provider claude|codex` is a new command.

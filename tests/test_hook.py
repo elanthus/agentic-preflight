@@ -13,7 +13,7 @@ import pytest
 from agentic_preflight import attestation, gitx, hook
 from agentic_preflight.envelope import ExitCode
 from agentic_preflight.stages import command as command_plan
-from tests.conftest import HOOK_LOG_TIMEOUT_SECONDS, git, write
+from tests.conftest import HOOK_LOG_TIMEOUT_SECONDS, git, home_env, write
 from tests.driver import ScriptedAgent, green_run
 
 #: Runs the CLI's ``hook-check`` as ``python -m agentic_preflight hook-check`` does, with
@@ -427,6 +427,96 @@ def test_an_unverified_commit_is_blocked(feature_repo):
     sha = git("rev-parse", "HEAD", cwd=feature_repo)
     result = hook_check(feature_repo, f"refs/heads/feature/x {sha} refs/heads/feature/x {ZERO}\n")
     assert result.returncode == ExitCode.HOOK_BLOCK
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"[general]\nbogus = 1\n",
+        b"[general\n",
+        b"\xff\xfe",
+        b"x = " + b"9" * 5000,
+        b"x = " + b"[" * 5000,
+    ],
+    ids=["unknown-key", "invalid-toml", "not-utf-8", "huge-integer", "deep-nesting"],
+)
+def test_an_invalid_configuration_blocks_only_what_needs_checking(feature_repo, content):
+    """A typo in the configuration must not turn the hook off."""
+    (feature_repo / ".agentic-preflight.toml").write_bytes(content)
+    tip = git("rev-parse", "HEAD", cwd=feature_repo)
+    main_tip = git("rev-parse", "main", cwd=feature_repo)
+
+    blocked = hook_check(feature_repo, f"refs/heads/x {tip} refs/heads/x {ZERO}\n")
+    assert blocked.returncode == ExitCode.HOOK_BLOCK
+    assert tip[:7] in blocked.stderr
+    assert ".agentic-preflight.toml" in blocked.stderr
+
+    for allowed in (
+        f"refs/heads/x {ZERO} refs/heads/x {tip}\n",
+        f"refs/tags/v1 {tip} refs/tags/v1 {ZERO}\n",
+        f"refs/heads/main {main_tip} refs/heads/main {main_tip}\n",
+    ):
+        result = hook_check(feature_repo, allowed)
+        assert (result.returncode, result.stderr) == (0, "")
+
+
+def test_a_verified_commit_passes_with_an_invalid_configuration(feature_repo, tmp_path):
+    """Its policy comes from the committed base, not from the file on disk."""
+    green_run(feature_repo, tmp_path)
+    tip = git("rev-parse", "HEAD", cwd=feature_repo)
+    parent = git("rev-parse", "HEAD~1", cwd=feature_repo)
+    config = Path(feature_repo) / ".agentic-preflight.toml"
+    text = config.read_text(encoding="utf-8") if config.exists() else ""
+    config.write_text(text + "\n[bogus]\nkey = 1\n", encoding="utf-8")
+
+    new = hook_check(feature_repo, f"refs/heads/x {tip} refs/heads/x {ZERO}\n")
+    rewind = hook_check(feature_repo, f"refs/heads/x {parent} refs/heads/x {tip}\n")
+
+    assert (new.returncode, new.stderr) == (0, "")
+    assert rewind.returncode == ExitCode.HOOK_BLOCK
+    assert "force push, and the configuration is not valid" in rewind.stderr
+
+
+def test_an_invalid_user_configuration_blocks_and_names_the_user_file(feature_repo, tmp_path):
+    home = tmp_path / "home"
+    write(home, ".config/agentic-preflight/config.toml", "[general]\nbogus = 1\n")
+    sha = git("rev-parse", "HEAD", cwd=feature_repo)
+
+    result = hook_check(feature_repo, f"refs/heads/x {sha} refs/heads/x {ZERO}\n", home_env(home))
+
+    assert result.returncode == ExitCode.HOOK_BLOCK
+    assert str(Path(".config", "agentic-preflight", "config.toml")) in result.stderr
+
+
+def test_a_sha256_repository_keeps_its_message_with_an_invalid_configuration():
+    decision = hook.evaluate_with_invalid_config(
+        [hook.RefUpdate("refs/heads/x", "a" * 64, "refs/heads/x", ZERO_SHA256)],
+        is_ancestor=lambda *_: False,
+        has_attestation=lambda _: False,
+        problem="bad key",
+    )
+
+    assert decision.reason == hook.MISSING_ATTESTATION
+    assert "SHA-256 repositories are not supported" in decision.message
+
+
+def test_an_invalid_configuration_reports_the_update_it_blocks():
+    tag = hook.RefUpdate("refs/tags/v1", "a" * 40, "refs/tags/v1", ZERO)
+    rewrite = hook.RefUpdate("refs/heads/x", "b" * 40, "refs/heads/x", "c" * 40)
+
+    decision = hook.evaluate_with_invalid_config(
+        [tag, rewrite],
+        is_ancestor=lambda *_: False,
+        has_attestation=lambda _: True,
+        problem="bad\n  key",
+    )
+
+    assert (decision.allowed, decision.reason) == (False, hook.CONFIG_INVALID)
+    assert "b" * 7 in decision.message
+    assert "reason: bad key" in decision.message
+    # The configuration may allow this rewrite, so the message must not call it refused.
+    assert "allow_force_push" not in decision.message
+    assert [item.outcome for item in decision.updates] == [hook.TAG, hook.NOT_EVALUATED]
 
 
 def test_the_block_message_goes_to_stderr_and_names_the_skill(feature_repo):

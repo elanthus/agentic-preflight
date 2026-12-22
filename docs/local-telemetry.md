@@ -575,8 +575,9 @@ The log cannot change either of them.
 | `deletion` | yes | Each update deletes a ref. |
 | `exempt` | yes | Each update is a tag, the attestation notes ref, an evidence ref, or a deletion. Not all of them are deletions. |
 | `no_updates` | yes | Git sent no update. Git runs the hook this way when the remote is already up to date. |
-| `config_unavailable` | yes | The hook could not load the repository or its configuration. It allowed the push without a check. |
+| `config_unavailable` | yes | The hook could not read the repository or a configuration file. It allowed the push without a check. |
 | `force_push_refused` | no | An update rewrites history that the remote has, and `[hook] allow_force_push` is false. |
+| `config_invalid` | no | A configuration file is present but not valid, and an update has no valid attestation or rewrites history. |
 | `missing_attestation` | no | The new tip of an update has no valid attestation note for publication. In a SHA-256 repository, which is not supported, this is the reason for every branch update that needs an attestation, including one that rewrites history with a commit the remote does not have. A rewind to a commit the remote already has is still `force_push_refused` unless `[hook] allow_force_push` is true. |
 
 The first update that blocks the push sets the reason.
