@@ -1,0 +1,1 @@
+- The packaged and example reviewers read a long provider event stream in time proportional to its length. Before, the time grew with the square of its length, because every brace in the code that the stream quoted was tried as the start of an answer: a 4 MB stream could take most of a minute after the model had finished, and that time counted against the review's budget.
