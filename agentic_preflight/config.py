@@ -390,7 +390,8 @@ def _read_toml(path: Path) -> dict[str, Any]:
     try:
         with open(path, "rb") as handle:
             return tomllib.load(handle)
-    except tomllib.TOMLDecodeError as exc:
+    except (ValueError, RecursionError) as exc:
+        # ``ValueError`` covers a syntax error, bytes that are not UTF-8, and a huge integer.
         raise ConfigError(f"{path} is not valid TOML: {exc}") from exc
 
 

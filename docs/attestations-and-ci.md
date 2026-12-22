@@ -297,7 +297,7 @@ Local checks, hosted checks, and merge requirements are separate:
 
 | Layer | What enables it | What it establishes |
 | --- | --- | --- |
-| Local advisory workflow | Install the CLI and the skill. Run `init` in each clone | Normal pushes check the exact tip. The hook stays bypassable and fail-open when the tool or the configuration is missing. |
+| Local advisory workflow | Install the CLI and the skill. Run `init` in each clone | Normal pushes check the exact tip. The hook stays bypassable and fail-open when the tool is missing or cannot read the repository or a configuration file. |
 | Hosted verification | Commit trusted workflows that install a pinned release or protected-base source | CI rejects missing or invalid evidence and evaluates the configured approval policy. A workflow alone does not block merge. |
 | GitHub merge enforcement | An administrator enables a branch ruleset and names the required checks | GitHub blocks merge until those checks satisfy the rules, subject to the configured bypass permissions. |
 

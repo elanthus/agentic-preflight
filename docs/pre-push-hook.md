@@ -37,9 +37,18 @@ See [COMPATIBILITY.md](../COMPATIBILITY.md).
 The hook never uses the network. It never changes the repository.
 If `agentic-preflight` is not on `PATH`, the hook permits the push and prints a warning.
 That push is not in the hook decision log.
-If the configuration cannot be loaded, the hook also permits the push and prints a warning.
-The log records that decision as `config_unavailable` when the `[telemetry]` preference is still known.
 A teammate who clones a repository without the tool can still push.
+
+If a configuration file is present but not valid, for example because of a typo or an unknown key, the hook blocks each unverified update and names the file and the problem.
+A mistake in the file must not turn the check off without notice.
+The file can be the repository's `.agentic-preflight.toml` or your user configuration.
+A commit with a valid attestation still passes, because its policy comes from the committed base, not from the file on disk.
+The updates that need no attestation still pass too.
+A force push or a rewind is blocked, because the hook cannot read `[hook] allow_force_push`.
+The log records the block as `config_invalid` when the `[telemetry]` preference is still known.
+
+If the hook cannot read the repository or a configuration file for another reason, such as a missing permission, it permits the push and prints a warning.
+The log records that decision as `config_unavailable`.
 A broken local tool does not block every push.
 
 `git push --no-verify` bypasses the hook.

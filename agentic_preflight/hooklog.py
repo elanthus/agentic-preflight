@@ -191,7 +191,7 @@ def fallback_section(
                 data = tomllib.load(handle)
         except FileNotFoundError:
             continue
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             return None
         if "telemetry" in data:
             if path == repo_file:

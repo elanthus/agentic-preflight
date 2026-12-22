@@ -167,9 +167,8 @@ def test_no_updates_and_unevaluated_decisions_have_their_own_codes():
 def test_the_reason_codes_are_a_closed_partition():
     assert set(hook.ALLOWED_REASONS).isdisjoint(hook.BLOCKED_REASONS)
     assert set(hook.REASONS) == set(hook.ALLOWED_REASONS) | set(hook.BLOCKED_REASONS)
-    assert set(hook.REASONS) - {hook.NO_UPDATES, hook.CONFIG_UNAVAILABLE, hook.EXEMPT} <= set(
-        hook.UPDATE_OUTCOMES
-    )
+    unlisted = {hook.NO_UPDATES, hook.CONFIG_UNAVAILABLE, hook.CONFIG_INVALID, hook.EXEMPT}
+    assert set(hook.REASONS) - unlisted <= set(hook.UPDATE_OUTCOMES)
 
 
 # -- the log line ------------------------------------------------------------------
@@ -352,7 +351,37 @@ def test_an_unwritable_log_leaves_the_exit_code_and_message_unchanged(
     assert not hooklog.log_path().exists()
 
 
-def test_an_unavailable_configuration_still_logs_config_unavailable(
+def test_an_unreadable_configuration_allows_the_push_and_logs_config_unavailable(
+    feature_repo, tmp_path, telemetry_opt_in, monkeypatch
+):
+    """A broken local tool must not block every push."""
+    from click.testing import CliRunner
+
+    from agentic_preflight import config
+    from agentic_preflight.cli import main
+
+    def unreadable(*_args, **_kwargs):
+        raise PermissionError("permission denied")
+
+    home = tmp_path / "home"
+    opt_in_telemetry(telemetry_opt_in, home=home)
+    for name, value in {**home_env(home), **_remote_env()}.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(config, "load_config", unreadable)
+    monkeypatch.chdir(feature_repo)
+    sha = git("rev-parse", "HEAD", cwd=feature_repo)
+
+    result = CliRunner().invoke(
+        main, ["hook-check"], input=f"refs/heads/feature/x {sha} refs/heads/feature/x {ZERO}\n"
+    )
+
+    assert result.exit_code == 0
+    assert "hook check unavailable (permission denied); allowing push" in result.stderr
+    [line] = _log_lines()
+    assert (line["allowed"], line["reason"]) == (True, hook.CONFIG_UNAVAILABLE)
+
+
+def test_an_invalid_configuration_blocks_and_logs_config_invalid(
     feature_repo, tmp_path, telemetry_opt_in
 ):
     write(feature_repo, ".agentic-preflight.toml", "[general]\nbogus = 1\n")
@@ -365,11 +394,11 @@ def test_an_unavailable_configuration_still_logs_config_unavailable(
         {**home_env(tmp_path / "home"), **_remote_env()},
     )
 
-    assert result.returncode == 0
-    assert "hook check unavailable" in result.stderr
-    assert result.stderr.endswith("; allowing push\n")
+    assert result.returncode == ExitCode.HOOK_BLOCK
+    assert "agentic-preflight: push blocked." in result.stderr
+    assert "general.bogus" in result.stderr
     [line] = _log_lines()
-    assert (line["allowed"], line["reason"]) == (True, hook.CONFIG_UNAVAILABLE)
+    assert (line["allowed"], line["reason"]) == (False, hook.CONFIG_INVALID)
     assert line["updates"][0]["force"] is None
     assert line["repo"]["source_worktree_path"] == str(gitx.repo_root(feature_repo))
 
@@ -393,8 +422,8 @@ def test_an_unknown_or_opted_out_preference_stays_silent(feature_repo, tmp_path,
         home_env(tmp_path / "home"),
     )
 
-    assert result.returncode == 0
-    assert "hook check unavailable" in result.stderr
+    assert result.returncode == ExitCode.HOOK_BLOCK
+    assert "the configuration is not valid" in result.stderr
     assert not hooklog.log_path().exists()
 
 

@@ -245,7 +245,7 @@ def hook_check() -> None:
     """
     from . import gitx, hooklog
     from . import hook as hookmod
-    from .config import load_config
+    from .config import Config, ConfigError, load_config
 
     raw = sys.stdin.read()
     updates = hookmod.parse_stdin(raw)
@@ -261,9 +261,14 @@ def hook_check() -> None:
         sys.exit(int(ExitCode.OK))
 
     repo_root: Path | None = None
+    config: Config | None = None
+    problem = ""
     try:
         repo_root = gitx.repo_root(Path.cwd())
-        config = load_config(repo_root)
+        try:
+            config = load_config(repo_root)
+        except ConfigError as exc:
+            problem = str(exc)
     except Exception as exc:  # noqa: BLE001 - an internal failure must not block every push
         sys.stderr.write(f"agentic-preflight: hook check unavailable ({exc}); allowing push\n")
         hooklog.record(
@@ -277,12 +282,25 @@ def hook_check() -> None:
     # Resolving the repository identity for the log overlaps the evaluation.
     pending = hooklog.begin(repo_root=repo_root, config=config)
     root = repo_root
-    decision = hookmod.evaluate(
-        updates,
-        is_ancestor=lambda a, b: gitx.is_ancestor(root, a, b),
-        has_attestation=lambda sha: _has_valid_attestation(root, sha),
-        allow_force_push=config.hook.allow_force_push,
-    )
+
+    def is_ancestor(a: str, b: str) -> bool:
+        return gitx.is_ancestor(root, a, b)
+
+    def has_attestation(sha: str) -> bool:
+        return _has_valid_attestation(root, sha)
+
+    if config is None:
+        # Present but not valid: a typo must not turn the check off.
+        decision = hookmod.evaluate_with_invalid_config(
+            updates, is_ancestor=is_ancestor, has_attestation=has_attestation, problem=problem
+        )
+    else:
+        decision = hookmod.evaluate(
+            updates,
+            is_ancestor=is_ancestor,
+            has_attestation=has_attestation,
+            allow_force_push=config.hook.allow_force_push,
+        )
     if not decision.allowed:
         sys.stderr.write(decision.message + "\n")
     pending.finish(decision, remote=remote)

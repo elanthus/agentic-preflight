@@ -96,16 +96,19 @@ DELETION = "deletion"
 EXEMPT = "exempt"
 #: Git sent no update to check.
 NO_UPDATES = "no_updates"
-#: ``hook-check`` could not load the repository or its configuration and allowed
+#: ``hook-check`` could not read the repository or its configuration and allowed
 #: the push without evaluating it. Set by ``hook-check``, never by :func:`evaluate`.
 CONFIG_UNAVAILABLE = "config_unavailable"
 #: An update would rewrite history the remote has, and force pushes are not allowed.
 FORCE_PUSH_REFUSED = "force_push_refused"
 #: An update's new tip has no valid attestation note for publication.
 MISSING_ATTESTATION = "missing_attestation"
+#: The configuration is present but not valid, and an update is unverified or rewrites
+#: history.
+CONFIG_INVALID = "config_invalid"
 
 ALLOWED_REASONS = (ATTESTED, ALREADY_ON_REMOTE, DELETION, EXEMPT, NO_UPDATES, CONFIG_UNAVAILABLE)
-BLOCKED_REASONS = (FORCE_PUSH_REFUSED, MISSING_ATTESTATION)
+BLOCKED_REASONS = (FORCE_PUSH_REFUSED, MISSING_ATTESTATION, CONFIG_INVALID)
 REASONS = ALLOWED_REASONS + BLOCKED_REASONS
 
 # Per-update outcomes beyond the reason codes above. None of them decides a push.
@@ -315,6 +318,41 @@ def evaluate(
         outcomes.append(UpdateOutcome(update, ATTESTED, forced))
 
     return Decision(allowed=True, reason=_allowed_reason(outcomes), updates=outcomes)
+
+
+def evaluate_with_invalid_config(
+    updates: list[RefUpdate], *, is_ancestor, has_attestation, problem: str
+) -> Decision:
+    """Decide the push when the configuration is present but not valid.
+
+    A typo must not turn the check off, so an unverified commit still blocks. A
+    verified one passes: verification takes its policy from the commits, not from the
+    file on disk. Every rewrite blocks, because ``[hook] allow_force_push`` is unknown.
+    The reason is then the configuration, because a run cannot start until it is
+    valid. Correcting it cannot help a SHA-256 repository, which keeps its own message.
+    """
+    decision = evaluate(updates, is_ancestor=is_ancestor, has_attestation=has_attestation)
+    if decision.allowed:
+        return decision
+    index = next(i for i, item in enumerate(decision.updates) if item.outcome in BLOCKED_REASONS)
+    if decision.reason == MISSING_ATTESTATION and len(updates[index].local_sha) == SHA256_ID_LENGTH:
+        return decision
+    return _blocked(
+        CONFIG_INVALID,
+        _block_message(
+            updates[index].local_sha,
+            headline="not verified, and the configuration is not valid"
+            if decision.reason == MISSING_ATTESTATION
+            else "force push, and the configuration is not valid",
+            reason=" ".join(problem.split()),
+            fix=(
+                "correct that configuration file, or upgrade agentic-preflight if a newer "
+                "version added the key, then push again"
+            ),
+        ),
+        decision.updates[:index],
+        updates[index:],
+    )
 
 
 def _block_message(sha: str, *, headline: str, reason: str, fix: str) -> str:

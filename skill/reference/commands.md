@@ -1238,7 +1238,7 @@ path without credentials; `null` when unset), `allowed`, `reason`, and `updates`
 (`local_ref`, `remote_ref`, a seven-character `sha`, and `force`, which is `null` for an
 update the hook did not examine). `reason` is one of `attested`, `already_on_remote`,
 `deletion`, `exempt`, `no_updates`, and `config_unavailable` when allowed, or
-`force_push_refused` and `missing_attestation` when blocked. The write is best effort:
+`force_push_refused`, `missing_attestation`, and `config_invalid` when blocked. The write is best effort:
 it waits at most 2 seconds after the decision, ignores every failure, and never changes
 the exit code or the stderr message. `agentic-preflight report` counts these decisions
 in `data.hook_decisions`. See
@@ -1530,7 +1530,7 @@ raw provider events. No metadata enters stage evidence or changes fingerprint v2
 | 4 | Human resolution required | Show recovery material; resolve only the bounded, unambiguous merge-back cases permitted by the skill, otherwise stop |
 | 5 | Confirmation required | Apply the skill's authorization rules, then re-run with the token |
 | 6 | Command-line usage error | Read `error.message`, run `next.command` for valid usage, and fix the invocation |
-| 10 | Hook blocked a push | Start a run with `agentic-preflight start --intent "..."`, unless the message says SHA-256 repositories are not supported: then stop and tell the user |
+| 10 | Hook blocked a push | Start a run with `agentic-preflight start --intent "..."`, with two exceptions. If the message says the configuration is not valid, `start` fails too: correct the file that it names, or upgrade the tool if a newer version added the key, then push again. If it says SHA-256 repositories are not supported, stop and tell the user |
 
 A command-line usage error (unknown option, missing argument, bad choice, unknown
 command) prints one envelope with error code `usage_error`, Click's message in
