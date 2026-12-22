@@ -96,13 +96,7 @@ def local_policy(run: RunDoc) -> Config:
     command = published_command(run, Stage.REVIEW, cfg.review.command)
     if command == cfg.review.command:
         return cfg
-    written = cfg.review.trusted_paths
-    # A leading ``/`` keeps a root file that the command names from matching at any
-    # depth, as a bare name that a person wrote in ``trusted_paths`` does.
-    named = [
-        pattern if "/" in pattern else f"/{pattern}"
-        for pattern in reviewer_patterns(cfg.review)
-        if pattern not in written
-    ]
-    review = cfg.review.model_copy(update={"command": command, "trusted_paths": [*written, *named]})
+    review = cfg.review.model_copy(
+        update={"command": command, "trusted_paths": reviewer_patterns(cfg.review)}
+    )
     return cfg.model_copy(update={"review": review})

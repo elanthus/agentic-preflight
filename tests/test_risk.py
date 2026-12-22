@@ -287,8 +287,11 @@ def test_reviewer_patterns_combine_both_commands_and_the_trusted_paths():
         trusted_paths=["prompts/**", "reviewer/**"],
         contracts=ReviewContractsSection(planner_command="python3 planner/plan.py"),
     )
-    assert reviewer_patterns(review) == ["prompts/**", "reviewer/**", "planner/**"]
+    assert reviewer_patterns(review) == ["prompts/**", "reviewer/**", "/reviewer/**", "/planner/**"]
     assert reviewer_patterns(ReviewSection()) == []
+    # A path that both sources name is one reason, shown as a person would write it.
+    result = _assess(["reviewer/lib.py", "planner/lib.py"], review=review)
+    assert [reason.pattern for reason in result.reasons] == ["planner/**", "reviewer/**"]
 
 
 @pytest.mark.parametrize(

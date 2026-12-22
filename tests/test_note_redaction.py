@@ -697,12 +697,23 @@ def test_review_compare_refusal_does_not_echo_a_copied_value(feature_repo, tmp_p
     assert COPIED_VALUE not in json.dumps(refused)
 
 
-def test_a_root_reviewer_from_the_user_file_protects_only_that_file():
+@pytest.mark.parametrize(
+    ("command", "path", "expected"),
+    [
+        ("python3 review.py", "review.py", ["review.py"]),
+        ("python3 review.py", "docs/review.py", []),
+        ("python3 -m reviewer", "reviewer.py", ["reviewer.py"]),
+        ("python3 -m reviewer", "reviewer.py/x", []),
+        ("python3 tools/review.py", "tools/lib.py", ["tools/**"]),
+        ("python3 tools/review.py", "docs/tools/lib.py", []),
+    ],
+)
+def test_a_redacted_reviewer_protects_exactly_what_the_real_one_does(command, path, expected):
     from agentic_preflight.config import Config
     from agentic_preflight.public_config import local_policy
     from agentic_preflight.risk import assess
 
-    cfg = Config.model_validate({"review": {"command": "python3 review.py"}})
+    cfg = Config.model_validate({"review": {"command": command}})
     run = make_run().model_copy(
         update={
             "config_snapshot": cfg.model_dump(mode="json"),
@@ -710,14 +721,14 @@ def test_a_root_reviewer_from_the_user_file_protects_only_that_file():
         }
     )
 
-    def human(path, config):
-        return assess(
+    def patterns(config):
+        result = assess(
             [path],
             [],
             policy=config.policy,
             review=config.review,
             docs_blocking_severities=[],
-        ).requires_human_review
+        )
+        return [reason.pattern for reason in result.reasons]
 
-    for path, expected in (("review.py", True), ("docs/review.py", False)):
-        assert human(path, cfg) is human(path, local_policy(run)) is expected
+    assert patterns(cfg) == patterns(local_policy(run)) == expected

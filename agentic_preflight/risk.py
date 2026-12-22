@@ -17,7 +17,7 @@ from __future__ import annotations
 import posixpath
 import re
 import shlex
-from collections.abc import Collection, Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from pathlib import PureWindowsPath
 from typing import Literal
 
@@ -298,16 +298,24 @@ def command_path_patterns(command: str) -> list[str]:
 
 
 def reviewer_patterns(review: ReviewSection) -> list[str]:
-    """Patterns whose change could alter the configured reviewer or planner."""
+    """Patterns whose change could alter the configured reviewer or planner.
+
+    One that a command names starts with ``/``, which configuration does not accept, so
+    :func:`policy_path_matches` can tell it from a ``trusted_paths`` entry.
+    """
     patterns = list(review.trusted_paths)
     for command in (review.command, review.contracts.planner_command):
         if command:
-            patterns.extend(command_path_patterns(command))
+            patterns.extend(f"/{pattern}" for pattern in command_path_patterns(command))
     return _unique(patterns)
 
 
 def policy_path_matches(path: str, pattern: str) -> bool:
-    """Whether a pattern that a person wrote to protect paths covers ``path``.
+    """Whether a pattern that protects paths covers ``path``.
+
+    A pattern that starts with ``/`` comes from the reviewer command. It names exact
+    paths from the repository root, so ``/review.py`` is only the root file. A person
+    wrote any other pattern.
 
     ``path_matches`` reads a pattern without a wildcard as one exact path. As in
     ``.gitignore``, a pattern here also covers everything under a directory that it
@@ -317,6 +325,8 @@ def policy_path_matches(path: str, pattern: str) -> bool:
     """
     if path_matches(path, pattern):
         return True
+    if pattern.startswith("/"):
+        return False
     if pattern.endswith("/"):
         # ``path_matches`` tries ``**/dir/`` only below the root.
         return path_matches(path, f"{pattern}**")
@@ -330,14 +340,13 @@ def _path_reasons(
     *,
     kind: RiskReasonKind,
     level: RiskLevel,
-    exact: Collection[str] = (),
 ) -> Iterator[RiskReason]:
-    """Name each path that a pattern covers. Patterns in ``exact`` match only as written."""
     for path in sorted(set(paths)):
-        for pattern in patterns:
-            matches = path_matches if pattern in exact else policy_path_matches
-            if matches(path, pattern):
-                yield RiskReason(kind=kind, level=level, path=path, pattern=pattern)
+        # A person can also write a path that the reviewer command names. Name it once.
+        for pattern in _unique(
+            pattern.removeprefix("/") for pattern in patterns if policy_path_matches(path, pattern)
+        ):
+            yield RiskReason(kind=kind, level=level, path=path, pattern=pattern)
 
 
 def assess(
@@ -354,16 +363,12 @@ def assess(
     count as human-review paths. Pass the same configuration that ``policy`` comes
     from, so a verifier judges a branch by the reviewer its protected base names.
     """
-    written = [*policy.human_review_paths, *review.trusted_paths]
-    protected = _unique([*written, *reviewer_patterns(review)])
     reasons = [
         *_path_reasons(
             changed_files,
-            protected,
+            [*policy.human_review_paths, *reviewer_patterns(review)],
             kind="human_review_path",
             level=RiskLevel.HIGH,
-            # The reviewer command names these paths, so ``review.py`` is the root file.
-            exact=set(protected) - set(written),
         ),
         *_path_reasons(
             changed_files,
