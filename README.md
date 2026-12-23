@@ -345,6 +345,11 @@ As of 2026-10-30, across three public repositories, [442 of 665 merged pull requ
 record Preflight use, with 110 containing concrete finding records](https://github.com/elanthus/agentic-preflight/blob/v0.9.0/docs/dogfooding-case-study.md#public-snapshot-as-of-103026).
 These are one owner's PR records, not a measure of external adoption or distinct defects fixed.
 
+[Why Preflight reviews documentation separately](https://github.com/elanthus/agentic-preflight/blob/main/docs/evals/documentation-review.md)
+looks at 415 merged pull requests matched to local runs, some also in the October study.
+The documentation stage recorded fixes in 26 of those pull requests.
+In 16 of the 26, a fix updated a file outside the preceding diff.
+
 ### Tests
 
 Integration tests use real Git repositories. They do not simulate Git behavior.
