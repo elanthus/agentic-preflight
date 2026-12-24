@@ -242,7 +242,7 @@ The checkout selects the attested head and its repository, including for forks.
 It does not install or execute that source.
 Install Python 3.11 through 3.14 and `pipx` on the runner first.
 The pinned package must be published before this example can run.
-Release 0.9.0 reads schema 7 only, so it rejects every schema 8 note. Until a release that reads schema 8 is published, install the verifier from the same source revision as the producer, as the protected-base flow below does. The pin in this example moves to that release when it is published.
+Release 0.10.0 is the first release that reads schema 8. Release 0.9.0 reads schema 7 only, so it rejects every schema 8 note.
 
 ```yaml
 - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -254,7 +254,7 @@ Release 0.9.0 reads schema 7 only, so it rejects every schema 8 note. Until a re
 - run: git fetch origin refs/notes/agentic-preflight:refs/notes/agentic-preflight
 - run: git fetch origin 'refs/agentic-preflight/evidence/*:refs/agentic-preflight/evidence/*'
 - name: Install the matching released verifier
-  run: pipx install 'agentic-preflight==0.9.0'
+  run: pipx install 'agentic-preflight==0.10.0'
 - name: Verify the attested commit
   env:
     ATTESTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}

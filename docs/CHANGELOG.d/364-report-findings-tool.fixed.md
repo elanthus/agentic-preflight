@@ -1,1 +1,0 @@
-- The packaged and example Claude reviewers now give the model only the `Bash` and `Read` tools. It can no longer try to publish an artifact or write a plan file, and it can no longer report findings through Claude Code's `ReportFindings` tool and answer in prose, which failed the review with "no JSON object containing findings".

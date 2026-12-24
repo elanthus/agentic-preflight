@@ -5,6 +5,136 @@ All notable changes to Agentic Preflight are documented here. This project follo
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-24
+
+### Upgrade highlights
+
+- Attestation schema 8 replaces schema 7, and no release reads both. Upgrade the CLI, the
+  pre-push hook, and the protected-base CI verifier together, and validate open pull
+  requests again. The pull request that moves the verifier must be attested with 0.9.0.
+- Run schema 2 and fingerprint version 2 are unchanged, and run records that 0.9.0 wrote
+  stay readable. Push or abort open runs before you upgrade.
+- On Linux and WSL2, the Claude reviewer now needs `bubblewrap` and `socat`. Without a
+  working sandbox the review fails.
+- The pre-push hook now blocks an unverified push when a configuration file is not valid,
+  and `[policy]` patterns now cover whole directories and bare file names.
+- The removals that were planned for 0.10.0, including the example reviewer wrappers in
+  `docs/examples/reviewers/`, move to 0.11.0.
+- See [Upgrading from 0.9.0 to 0.10.0](COMPATIBILITY.md#upgrading-from-090-to-0100) for
+  the rollout order.
+
+### Added
+
+- Add `agentic-preflight audit [--output PATH] [--local-details]`, which writes a run's audit trail as one self-contained HTML file: what the record proves and does not prove, the intent, who acted (with self-reported values marked apart from measured ones), each stage, each finding and its resolution, the event timeline, the event log's hash chain, the attestation note and whether it verifies, and what was gated and pushed. It changes no run state and works for a run in any state; to check that the run is between commands it takes the run's operation lock for an instant without waiting, so a `start --replace` or `gc` at that moment treats the run as busy. By default it leaves out local paths, user-level configuration and commands, and Git remote URLs, and it shows a remote's name in a `refs/remotes/` ref as `<remote>`; it keeps a short ref such as `origin/main`, and it still holds finding text, notes, and the intent as written, so read it before you share it. `--output` inside the repository's Git directory, onto a worktree's `.git` file, or onto a directory exits 3 with `output_refused`. See the [example report](https://htmlpreview.github.io/?https://github.com/elanthus/agentic-preflight/blob/46deead155f28b346286343931109cfb353b93f3/docs/examples/audit-report.html).
+
+- Chain the run event log: each event in `events.jsonl` records `prev_sha256`, the SHA-256 of the line before it. `events --verify` reports the chain in `data.chain` and exits 3 with `event_log_broken` when a line was edited, removed, or inserted. `mergeback` makes the same check before it writes anything. The check catches a partial edit, not a deliberate rewrite: a removed tail, a log rewritten from the edit to its end, a log with every `prev_sha256` removed, and a deleted log all pass. See `COMPATIBILITY.md`.
+- Record `gate_minted` when the gate mints a token, with the commits, notes, and risk it showed, and `push_authorized` before a real push. `push --authorization user_request|standing_instruction` labels what authorized the push; the event stores it as the agent's claim.
+- Have `reviewer run` name its provider, model, effort, and the digest of each distinct prompt in one JSON line on stderr. Each digest covers the bytes sent to the provider CLI, which now receives the prompt with `\n` line endings on every platform. `review run` copies a well-formed report from any review command into a `reviewer_reported` event, and records a malformed one as `reviewer_report_ignored` with the reason.
+
+- `start` now warns when its synchronizing rebase rewrites commits that the local
+  remote-tracking ref shows `origin` already holds for the branch, because the verified
+  head can then be pushed only by force. It reports `data.published_rewrite`, appends the
+  warning to `next.instruction`, and records a `published_branch_rewritten` event. The run
+  continues. `start` reads that ref as it stands and does not fetch the branch, so there
+  is no warning when the ref is absent or the branch had already diverged from it; a plain
+  push is still rejected then.
+
+- Add `[records] publish` (default `false`). When it is `true`, `mergeback` builds a records bundle, one parentless commit with a neutral identity that holds the exact intent text, the stored stage logs, the reviewer transcripts, a redacted copy of the event log, and a manifest. The note names it in `records.commit`, and `push` publishes it as an evidence ref before the branch. Stage logs are published as stored and can hold local paths and anything the command printed.
+- `verify SHA` checks a bundle the note names against the note's digests and anchor, without a fetch of its own, and reports what it checked in `data.records`. It fails with `missing_records`, `records_mismatch`, or, when the protected base sets `[records] publish = true` and the note names no bundle, `records_required`.
+
+- Add `[attestation] require_signature`. When the trusted base sets it to `true`, `verify SHA --signature` fails with `signature_required` and exit 2 when the signature reads `absent`, whatever the cause. A signature that exists and fails the check, including one from another signer, still fails with `signature_invalid`. A check that cannot read the base policy a second time cannot look up the signature, so it also fails with `signature_required`, whether or not a signature exists. It defaults to `false`, stays out of run snapshots and configuration digests, and does not affect plain `verify SHA`. See [ADR 0004](https://github.com/elanthus/agentic-preflight/blob/main/docs/adr/0004-sign-verified-attestations.md).
+- `verify SHA --signature` reports `data.signature.required`.
+
+- Add `submit-findings --transcript PATH` for an agent that reviews in-harness or reviews the docs stage. The CLI keeps a redacted copy of the agent's own review notes as `logs/review-transcript.txt` or `logs/docs-transcript.txt` in the run directory, appends a `transcript_recorded` event with the stage, SHA-256, byte count, and `source` `flag`, and returns `data.transcript_sha256`, `data.transcript_bytes`, and `data.transcript_path`. A transcript over 1 MiB or not valid UTF-8 exits 3 with `invalid_findings` and records nothing. The transcript is the agent's claim and does not enter the stage fingerprint. The attestation note records its digest and size, and an opt-in records bundle publishes the text.
+
+- Add `verify SHA --signature`, which asks the forge whether the protected verifier signed the note and reports `verified`, `invalid`, or `absent` in `data.signature`. It asks the forge to list the signatures for the note blob, runs `gh attestation verify` when one is listed, and accepts only a signature from the repository's `.github/workflows/attestation.yml`, run for the protected base branch. `invalid` exits 2 with `signature_invalid`; `absent` exits 0 unless the trusted base requires a signature or its policy cannot be read a second time; it also covers a caller who cannot reach the forge and a note that was replaced after it was signed. See [ADR 0004](https://github.com/elanthus/agentic-preflight/blob/main/docs/adr/0004-sign-verified-attestations.md).
+- `verify SHA` reports `data.statement`: the note blob's SHA-256 and the predicate that the protected verifier signs.
+- Add a `sign` job to the example protected verifier workflow. After `verify` accepts a note, the job signs the note blob's digest with the workflow's OIDC identity and stores the signature in GitHub's attestation store. It signs only pull requests that target the default branch. The signature shows that the base-trusted verifier accepted that exact note. It does not show that a stage ran.
+
+### Changed
+
+- The pre-push hook now blocks an unverified push when a configuration file is present but not valid, such as one with a typo or an unknown key, and it names the file and the problem. Before, it printed a warning and allowed the push. A force push or a rewind blocks too, because `[hook] allow_force_push` cannot be read. Verified commits, tags, deletions, the notes and evidence refs, and commits that the remote already has still pass, and so does every push when the tool is not installed. The hook decision log records the new reason code `config_invalid`. See `COMPATIBILITY.md`.
+
+- Attestation notes move to schema version 8, and schema 7 notes no longer verify. This breaks compatibility. Upgrade the CLI, the pre-push hook, and the protected verifier together, and validate open pull requests again. See `COMPATIBILITY.md`.
+- A schema 8 note adds `producer` (the run's tool, interpreter, platform, and self-reported client and model, each claim with its source), `events` (the event chain's `head_sha256`, `lines`, and `chained_lines` at merge-back, and `prefix_sha256`, a digest of all of those lines), `transcripts` (the digest and size of each recorded reviewer transcript), and `records` (null, or the records bundle commit). Every key must be present: `producer` and `records` may be `null`, `transcripts` may be `{}`, and `events` is always an object.
+- `events --verify` and `mergeback` report `anchor_mismatch` when the run's note anchors its event log and the log's anchored prefix was removed or rewritten.
+
+### Fixed
+
+- The packaged and example Claude reviewers now give the model only the `Bash` and `Read` tools. It can no longer try to publish an artifact or write a plan file, and it can no longer report findings through Claude Code's `ReportFindings` tool and answer in prose, which failed the review with "no JSON object containing findings".
+
+- Let a plain `abort` end a run after merge-back. In `strict` and `reusable` modes, `abort` without `--force` exited 5 with `unmerged_work` and reported the run's fix commits as never merged back, although merge-back had already cherry-picked them onto the source branch. `abort` now treats a fix as merged when the run's last `mergeback_ok` event names the recorded head and the fix has a patch-equivalent commit in that head's history, the rule `gc` applies. It still exits 5 for uncommitted changes, for history that cannot be read, and for the fixes of a run that has not merged back.
+- Stop a plain `abort` from deleting a commit made on the validation branch after merge-back. In `strict` and `reusable` modes, a run that recorded no fix commit and reached `VERIFIED`, `AWAITING_PUSH_CONFIRM`, or `PUSHED` was aborted with exit 0 even when its validation branch held such a commit, and the commit was left on no branch. `abort` now exits 5 with `unmerged_work` and lists the commit in `data.fix_commits`. A commit below a recorded fix that has a patch-equivalent commit in the recorded head's history does not count.
+- `gc` no longer reports a still-active run whose fixes merge-back landed with the reason `run still active with unmerged fix commits`. The reason is now `run still active; merge-back landed its fix commits`; the run is retained as before.
+
+- Keep `events` from failing on a log line that JSON cannot decode, such as one holding an integer past the interpreter's digit limit or very deep nesting. The line is counted in `skipped_lines`, and `events --verify` counts it in `torn_lines`.
+
+- Release the validation checkout of a run that was orphaned after merge-back. In `strict` and `reusable` modes, `gc` retained such a run with the reason `unmerged fix commits`, although merge-back had already cherry-picked its fix commits onto the source branch, and only `gc --force` released it. In `reusable` mode the orphaned run kept the clone's single runner, so every `start` exited 4 (`needs_human`) until then. `gc`, and the orphan step in `start`, now treat the fixes as merged when the run's last `mergeback_ok` event names the recorded head and each fix has a patch-equivalent commit in that head's history. A run orphaned before merge-back is still retained, as is one whose event log or history cannot be read, and one whose fixes reached the source branch through a conflict resolved by hand.
+
+- On macOS, killing a process group now stops a process that a member of the group was
+  forking at that moment. This covers a stage or a remote Git command that timed out or
+  whose CLI was signalled, and the provider CLI of a reviewer that was killed. Before, the
+  kill was one `killpg`, which on macOS does not reach a child whose fork completes while
+  the signal is being delivered, so that child ran on after the rest of its group was
+  gone. The kill is now repeated until no process in the group is left to signal, for at
+  most two seconds, and the timeout or signal handling that called it waits until it
+  finishes. On other platforms a stage or Git command is still killed with one
+  signal: Linux delivers a group signal to both sides of a fork and did not have the
+  defect, and no other platform has been measured. The watcher that kills a dead
+  reviewer's provider CLI repeats the signal on every POSIX platform.
+
+- Match an inner `**` segment against zero directories, as Git does. A pattern such as `src/**/secrets.py` in `[policy]`, `trusted_paths`, `[diff] exclude`, `[docs] paths`, or the grounding sources now also matches `src/secrets.py`. Previously it required at least one directory in between, so a protected file directly under `src/` was classified at a lower risk. A run of `**` segments now means the same as one, as in Git. A trailing `/**` still does not match the directory itself.
+
+- In `reusable` mode, a run with no fix commits that is orphaned after merge-back now
+  releases its runner. Merge-back
+  rebases the source branch separately from the runner, which leaves two commits with one
+  tree; the release compared commit ids, so it kept the runner leased until `gc`, without
+  an event, and every later `start` in the clone was refused.
+- An orphaned run that keeps its runner now records a `runner_held` event with the reason.
+- A kept runner that was detached is put back on its branch when the branch contains its
+  `HEAD`, so the next run cannot lease and reset it. Before, a detached runner kept for
+  uncommitted changes was reset by the same `start`.
+- Orphaning a run no longer releases a runner that another run has since leased.
+- A `start` that cannot lease the reusable runner no longer creates a run record. Before,
+  each refused `start` left an `ABORTED` record behind.
+- The refusal now names the run that holds the runner. For an ended run it says to run
+  `gc`; before, it said to finish, abort, or recover the run, which an ended run does not
+  allow. For an active run whose source worktree is gone or has moved on it also says `gc`;
+  for any other active run it says to wait.
+
+- The packaged and example reviewers now read a contract plan from Claude's last `result` event, as they already did for findings. Before, an event that Claude Code wrote after that result, such as `task_summary`, was taken as the plan, and a valid plan failed with "contract planner must return only units and checks". An error result from the planner is now reported as an error result. A copy of the example `_reviewer_common.py` keeps the old behavior until you update it.
+
+- Patterns in `[policy]` and `[review] trusted_paths` now cover what they name, as in `.gitignore`: `infra` covers every file under `infra/`, and a pattern with no `/`, such as `Dockerfile`, matches at any depth. Before, each matched only that one exact path and silently protected nothing else. A repository with such a pattern can see more changes classified as high or medium risk. `[diff] exclude` is unchanged. See `COMPATIBILITY.md`.
+
+- On POSIX, `agentic-preflight reviewer run` now starts a watcher process that kills the
+  provider CLI when the reviewer itself is killed. Before, a `[stage] timeout_seconds` that
+  expired during a command review, or a SIGTERM, SIGINT, or SIGHUP sent to the CLI during
+  one, killed the reviewer and left `claude` or `codex` running in its own process group.
+  The provider CLI still runs on in two cases: the watcher process could not be started, or
+  the reviewer was killed in the instant between starting the provider CLI and naming it to
+  the watcher.
+
+- `push --confirm` with a token that contains a non-ASCII character, such as a pasted curly quote, is now refused as a wrong token (exit 5, `needs_confirm`). Before, it failed with an internal error. Nothing was pushed in either case.
+
+- A Claude review no longer fails with `review command changed the worktree` because a check it ran left Python bytecode or a tool cache behind. The worktree is read-only to the reviewer's commands, and the caches of Ruff, mypy, and coverage.py go to its scratch directory.
+
+- The packaged and example reviewers read a long provider event stream in time proportional to its length. Before, the time grew with the square of its length, because every brace in the code that the stream quoted was tried as the start of an answer: a 4 MB stream could take most of a minute after the model had finished, and that time counted against the review's budget.
+- The packaged and example reviewers now take the answer only from an outermost JSON object. Before, an object nested in a later event could replace the provider's result when it looked like one. A result that is itself wrapped in another object is no longer found, and the review fails instead; the provider commands that these reviewers run do not write one. A copy of the example `_reviewer_common.py` keeps the old behavior until you update it.
+
+- On POSIX, a SIGTERM, SIGINT, or SIGHUP that reaches the CLI while a stage or a remote Git
+  command is starting now stops that command's process group before the CLI exits. Before, a
+  signal that arrived between starting the command and installing the signal handlers ended
+  the CLI and left the command running.
+- On POSIX, `agentic-preflight reviewer run` now stops the provider CLI it started when it
+  receives SIGTERM, SIGINT, or SIGHUP. Before, SIGTERM or SIGHUP ended the reviewer and left
+  the provider CLI running.
+
+- On macOS and Linux, a stage or review command that exits while processes it started are still running no longer leaves them behind. They get one second to finish, then they are killed, and the captured output says so. The command's exit code still decides the stage. A process that moved to its own session or process group is not stopped, and `[worktree] setup_command` may still leave a service running for later stages. See `COMPATIBILITY.md`.
+
+### Security
+
+- The packaged and example Claude reviewers now run their commands in Claude Code's sandbox on macOS, Linux, and WSL2. A command can write only to a scratch directory that is removed after the call, and to any directory that your user or managed Claude Code settings allow outside the worktree. It cannot use the network. Before, plan mode let a review install packages, write to your home directory, and edit the worktree. Linux and WSL2 now need `bubblewrap` and `socat`; without them the review fails. Native Windows has no such sandbox, so a review there can run only read-only commands and those that your own Claude Code settings allow.
+
 ## [0.9.0] - 2026-11-18
 
 ### Upgrade highlights
