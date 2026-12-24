@@ -193,6 +193,50 @@ def test_a_failed_result_envelope_never_falls_back_to_an_earlier_findings_object
         common.extract_findings(stream)
 
 
+CONTRACT_CONTEXT = {"section": "contracts", "review_coverage": {"manifest": "a" * 64}}
+
+
+def test_a_contract_plan_is_read_before_trailing_stream_events(capsys):
+    plan = {"units": [{"unit": "U0001"}], "checks": []}
+    stream = "\n".join(
+        json.dumps(event)
+        for event in [
+            {"type": "system", "subtype": "init"},
+            {"type": "result", "subtype": "success", "result": json.dumps(plan)},
+            {"type": "system", "subtype": "task_summary", "detail": None},
+        ]
+    )
+
+    common.emit_review_output(CONTRACT_CONTEXT, stream)
+
+    submission = json.loads(capsys.readouterr().out)
+    assert submission == {"schema_version": "2", "manifest": "a" * 64, **plan}
+
+
+@pytest.mark.parametrize(
+    ("result", "message"),
+    [
+        (
+            {"type": "result", "subtype": "error_max_turns", "is_error": True, "result": ""},
+            "reported an error result: error_max_turns",
+        ),
+        (
+            {"type": "result", "subtype": "success", "result": "no structured answer"},
+            "only units and checks",
+        ),
+    ],
+)
+def test_a_failed_result_envelope_never_falls_back_to_another_contract_plan(
+    capsys, result, message
+):
+    plan = {"units": [], "checks": []}
+    stream = "\n".join(json.dumps(event) for event in [plan, result, plan])
+
+    with pytest.raises(common.ReviewerError, match=message):
+        common.emit_review_output(CONTRACT_CONTEXT, stream)
+    assert capsys.readouterr().out == ""
+
+
 @pytest.mark.parametrize(
     ("raw", "message"),
     [("abc", "must be an integer"), ("0", "at least 1 second")],

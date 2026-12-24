@@ -265,8 +265,8 @@ def _last_json_object(text: str) -> dict[str, Any] | None:
     return objects[-1] if objects else None
 
 
-def extract_findings(*outputs: str) -> list[Any]:
-    """Use the last model object, including one wrapped by Claude's JSON envelope.
+def _answer_object(outputs: tuple[str, ...]) -> dict[str, Any] | None:
+    """The last model object, including one wrapped by Claude's JSON envelope.
 
     Claude Code's stream can end with system events such as ``task_summary`` after the
     ``result`` envelope, so the last ``result`` envelope wins over any later object. It is
@@ -279,6 +279,11 @@ def extract_findings(*outputs: str) -> list[Any]:
         raise ReviewerError(f"reviewer CLI reported an error result: {candidate.get('subtype')}")
     if candidate is not None and isinstance(candidate.get("result"), str):
         candidate = _last_json_object(candidate["result"])
+    return candidate
+
+
+def extract_findings(*outputs: str) -> list[Any]:
+    candidate = _answer_object(outputs)
     if candidate is not None and isinstance(candidate.get("findings"), list):
         return candidate["findings"]
     raise ReviewerError("reviewer CLI returned no JSON object containing findings")
@@ -300,17 +305,8 @@ def emit_review_output(context: dict[str, Any], *outputs: str) -> None:
     if context.get("section") != "contracts":
         emit_submission(context, extract_findings(*outputs))
         return
-    candidate = next(
-        (
-            parsed
-            for output in reversed(outputs)
-            if (parsed := _last_json_object(output)) is not None
-        ),
-        None,
-    )
-    if candidate is not None and isinstance(candidate.get("result"), str):
-        candidate = _last_json_object(candidate["result"])
-    if not isinstance(candidate, dict) or set(candidate) != {"units", "checks"}:
+    candidate = _answer_object(outputs)
+    if candidate is None or set(candidate) != {"units", "checks"}:
         raise ReviewerError("contract planner must return only units and checks")
     json.dump(
         {
