@@ -561,11 +561,12 @@ Check wrappers, scripts, and copied skills against these changes:
 
 A project that copied the hosted workflows must copy the new versions and add `human-approval-review.yml` and `human-approval-rerun.yml`; see [Reviews re-run the hosted approval check](#reviews-re-run-the-hosted-approval-check) and [Hosted workflow hardening](#hosted-workflow-hardening).
 A pull request that edits a configured reviewer script now needs the configured human approval; see [The reviewer's own files need human review](#the-reviewers-own-files-need-human-review).
-The example reviewer wrappers in `docs/examples/reviewers/` are deprecated in favour of `agentic-preflight reviewer run` and are planned for removal in 0.10.0; see [Packaged command reviewer](#packaged-command-reviewer).
+The example reviewer wrappers in `docs/examples/reviewers/` are deprecated in favour of `agentic-preflight reviewer run` and are planned for removal in 0.11.0; see [Packaged command reviewer](#packaged-command-reviewer).
 
 The package now declares `requires-python = ">=3.11,<3.15"`; see [Python versions](#python-versions).
 
-The sections from here to the end of this file describe the 0.9.0 changes.
+The sections from here to [Upgrading from 0.9.0 to 0.10.0](#upgrading-from-090-to-0100) describe the 0.9.0 changes, with three exceptions.
+[Policy patterns cover directories and bare names](#policy-patterns-cover-directories-and-bare-names), [The pre-push hook blocks on an invalid configuration](#the-pre-push-hook-blocks-on-an-invalid-configuration), and [The Claude reviewer runs its commands in a sandbox](#the-claude-reviewer-runs-its-commands-in-a-sandbox) describe 0.10.0 changes.
 [Python versions](#python-versions), [Repository shapes](#repository-shapes), [Attestation note content without user-level configuration](#attestation-note-content-without-user-level-configuration), and [Run record retention](#run-record-retention) above are also new in 0.9.0.
 
 ## Run records from before 0.7.0 are no longer read
@@ -813,7 +814,7 @@ Run schema 2, attestation schema 7, and fingerprint version 2 are unchanged.
 
 ## The pre-push hook blocks on an invalid configuration
 
-Before this release, the hook allowed every push when a configuration file could not be parsed or validated.
+Before 0.10.0, the hook allowed every push when a configuration file could not be parsed or validated.
 It now blocks an update that has no valid attestation or that rewrites history, with exit code 10, and names the file and the problem.
 Verified commits, tags, deletions, the notes and evidence refs, and commits that the remote already has still pass.
 The user configuration, `~/.config/agentic-preflight/config.toml`, counts too, so a mistake there affects every repository that has the hook.
@@ -829,7 +830,7 @@ Like `hook-check`, it prints no JSON envelope and keeps Click's usage output and
 Its stdout, stderr, exit codes, and `AP_*` environment variables are those of the former example wrappers.
 Unlike them, it reads its own stdin and writes its own stdout and stderr as UTF-8 rather than in the locale encoding, which matters on Windows. The packaged reviewer and the current example wrappers also send the prompt to the provider CLI as UTF-8 and decode its output as UTF-8, replacing undecodable bytes, where earlier wrappers used the locale encoding. An unwritable `AP_REVIEWER_EVENTS_FILE` now fails the review with the one-line diagnostic instead of a traceback. Like them, it does not need Git: commands in the `reviewer` group skip the Git version check.
 It passes the same provider CLI options as the example wrappers, including `--safe-mode`, `--setting-sources user`, and `--tools Bash,Read` for Claude and `project_doc_max_bytes=0` and `--ignore-rules` for Codex.
-The example wrappers in `docs/examples/reviewers/` stay as deprecated standard-library copies for one release. A test keeps them identical to the packaged reviewer, and they still run with `python3 -S -B`.
+The example wrappers in `docs/examples/reviewers/` stay as deprecated standard-library copies until 0.11.0. A test keeps them identical to the packaged reviewer, and they still run with `python3 -S -B`.
 The configuration file, the review submission, and the attestation schema are unchanged.
 
 ## The Claude reviewer runs its commands in a sandbox
@@ -887,7 +888,7 @@ What changes at upgrade:
   The other settings above are fixed to Git's default for that text too, and the note does not record the producer's values, so they cannot be restored.
   A producer that set one of those settings to another value may therefore have written a note that fails, even on the machine that wrote it, if the value changed the patch. For example, `diff.context = 5` adds context lines to a hunk that has more unchanged lines around it, but leaves a one-line file's patch unchanged.
   The verifier builds the abbreviated text with Git's default length, whatever its own `core.abbrev` says.
-  The verifier tries that text for any note, not only for notes from 0.8.1 and earlier. Until the fallback goes in 0.10.0 (row 12 of [the removal plan](docs/maintainers/compatibility-removal-plan.md)), a file-level patch in that format, such as a binary change, binds its content only by an abbreviated object ID. Hunks carry their full content, so they are not affected. A verifier clone that holds both blobs disambiguates them, because Git lengthens an abbreviation until it is unique.
+  The verifier tries that text for any note, not only for notes from 0.8.1 and earlier. Until the fallback goes in 0.11.0 (row 12 of [the removal plan](docs/maintainers/compatibility-removal-plan.md)), a file-level patch in that format, such as a binary change, binds its content only by an abbreviated object ID. Hunks carry their full content, so they are not affected. A verifier clone that holds both blobs disambiguates them, because Git lengthens an abbreviation until it is unique.
   Git picks that default length from the number of objects in the clone, so the note can fail in a clone whose object count gives a different length, even when its producer used every default.
   A note for a change whose committed `.gitmodules` set `submodule.<name>.ignore = all` on a changed submodule fails on every machine, because 0.8.1 left that pointer change out of the patch and both texts now include it.
   When verification fails for any of these reasons, validate the commit again to replace the note.
@@ -1062,6 +1063,31 @@ Adjudication schema 1 binds complete labels to an inventory digest. Precision
 includes duplicates in its denominator; recall counts distinct seeded defects.
 Both have Wilson 95% intervals and null empty denominators. Stage evidence and
 fingerprint wire formats are unchanged.
+
+## Upgrading from 0.9.0 to 0.10.0
+
+Run schema 2 and fingerprint version 2 are unchanged.
+Run records that 0.9.0 wrote stay readable.
+Attestation schema 8 replaces schema 7: 0.10.0 rejects every note that 0.9.0 or an earlier release wrote, and 0.9.0 rejects every note that 0.10.0 writes.
+0.10.0 removes no configuration keys that 0.9.0 accepts.
+
+Upgrade the CLI, the pre-push hook, and the protected-base CI verifier together; see [Attestation schema 8](#attestation-schema-8) for the order.
+Then validate each open pull request again to replace its note.
+Push or abort every open run before you upgrade, because a run's event log must not be written by two releases; see [Event logs are hash-chained](#event-logs-are-hash-chained).
+
+0.9.0 rejects the new configuration sections `[records]` and `[attestation]` as unknown.
+Upgrade every machine that shares a clone, and the protected verifier, before you set one of them in a repository file.
+
+Check configuration files, reviewers, and stage commands against these changes:
+
+- The pre-push hook blocks an unverified push when a configuration file is not valid; see [The pre-push hook blocks on an invalid configuration](#the-pre-push-hook-blocks-on-an-invalid-configuration).
+- A policy pattern can match more paths, so a change can need approval that it did not need before; see [Policy patterns cover directories and bare names](#policy-patterns-cover-directories-and-bare-names).
+- The Claude reviewer needs `bubblewrap` and `socat` on Linux and WSL2; see [The Claude reviewer runs its commands in a sandbox](#the-claude-reviewer-runs-its-commands-in-a-sandbox).
+- A process that a stage leaves running is stopped; see [Stages stop the processes they leave running](#stages-stop-the-processes-they-leave-running).
+
+The removals that earlier releases planned for 0.10.0 move to 0.11.0; see [the removal plan](docs/maintainers/compatibility-removal-plan.md).
+
+The sections from here to the end of this file describe the 0.10.0 changes.
 
 ## Event logs are hash-chained
 

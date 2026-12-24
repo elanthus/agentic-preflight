@@ -97,6 +97,51 @@ To upgrade from 0.6.0, upgrade to 0.8.1 first, retire the open runs there, and t
 Package installation does not scan or delete repository runs.
 See [compatibility](../COMPATIBILITY.md#run-records-from-before-070-are-no-longer-read).
 
+### Upgrading from 0.9 to 0.10
+
+Upgrade the CLI, the pre-push hook, the protected CI verifier, and copied skills to the same reviewed 0.10 release.
+The commands below select the published 0.10.0 release.
+
+1. Before upgrading, run `agentic-preflight status --all` in each clone.
+   Push or abort each open run, because two releases must not write to one run's event log.
+   Preserve unmerged fixes and local skill customizations, and record the current verifier pin.
+2. On Linux and WSL2, install `bubblewrap` and `socat` on each machine or CI job that runs the Claude reviewer.
+   Without a working sandbox the review now fails.
+   See [What a reviewer's commands can change](independent-review.md#what-a-reviewers-commands-can-change).
+3. Move the protected-base CI verifier to 0.10.0 together with the producers.
+   Attestation schema 8 replaces schema 7, and no release reads both.
+   The pull request that moves the verifier must be attested with 0.9.0, because its protected base still runs the 0.9.0 verifier.
+   For a package-based verifier, pin `agentic-preflight==0.10.0`.
+   For a source-based verifier, use the matching reviewed source revision.
+   A project that copied the hosted workflows keeps working without the new `sign` job.
+   Copy the new `attestation.yml` if you want signed attestations.
+   See [protected-base fetch and verification](attestations-and-ci.md#protected-base-fetch-and-verification).
+4. Upgrade every machine that shares a clone before setting new configuration keys or letting
+   the new CLI write shared run records:
+
+   ```bash
+   uv tool install --force 'agentic-preflight==0.10.0'
+   agentic-preflight --version
+   agentic-preflight integrations status
+   agentic-preflight integrations update
+   agentic-preflight integrations status
+   ```
+
+   Expect version 0.10.0 and `current` for each managed installed integration.
+   From a reviewed 0.10.0 source checkout, use `./install.sh` or `.\install.ps1` instead.
+   Update project copies with `integrations update --scope project` and custom targets with `--target PATH`.
+   Preserve modified or unmanaged skill copies before an intentional `--force` replacement.
+   Restart running agents so they read the refreshed skills.
+5. Check your configuration files.
+   The pre-push hook now blocks an unverified push when a repository or user configuration file is not valid.
+   `[policy]` and `[review] trusted_paths` patterns now cover whole directories and bare file names, so more changes can need approval.
+   Version 0.10 removes no 0.9 configuration keys, but 0.9 rejects `[records] publish` and `[attestation] require_signature`.
+6. Validate each open pull request again, because its schema 7 note no longer verifies.
+
+Run schema 2 and fingerprint version 2 are unchanged. Attestation schema 8 replaces schema 7.
+Run records written by 0.9 remain readable by 0.10.
+See [0.10 compatibility changes](../COMPATIBILITY.md#upgrading-from-090-to-0100) for details.
+
 ### Upgrading from 0.8 to 0.9
 
 Upgrade the protected CI verifier, the CLI, and copied skills to the same reviewed 0.9 release.

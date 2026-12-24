@@ -21,6 +21,12 @@ Under this rule, 0.8.0 must read 0.7.0 records, notes, and snapshots. It need no
 > with stage 1 (rows 3 to 6), as the previous note scheduled. Rows 7 to 13 keep 0.10.0.
 > The rule is unchanged.
 
+> **Schedule note, 2026-12-24.** 0.10.0 ships the attestation schema 8 change and the
+> reviewer sandbox with nothing from stage 2. Rows 7 to 13 move to 0.11.0. Notes from
+> 0.9.0 and earlier already fail verification in 0.10.0 because of the schema change, so
+> rows 7, 12, and 13 no longer protect a note that a verifier accepts. The rule is
+> unchanged.
+
 ## Inventory and schedule
 
 | # | Shim | Introduced | Protects | Drop in |
@@ -31,13 +37,13 @@ Under this rule, 0.8.0 must read 0.7.0 records, notes, and snapshots. It need no
 | 4 | `retire_ci_delegation` and `telemetry._effective_state` | 0.7.0 | 0.6.0 delegated runs | 0.9.0 (done) |
 | 5 | `pending-update.json` handling (four sites) | 0.7.0 | 0.6.0 interrupted runs | 0.9.0 (done), the two evidence-reuse checks stay |
 | 6 | `REMOVED_CONFIG_KEYS` entries removed in 0.6.0 | 0.6.0 | 0.5.x snapshots | 0.9.0 (done) |
-| 7 | `discard_retired_null_fields` on attestations | 0.7.0 | 0.6.0 verified notes | 0.10.0 |
-| 8 | `REMOVED_CONFIG_KEYS` entries removed in 0.7.0 | 0.7.0 | 0.6.0 snapshots and config files | 0.10.0 |
-| 9 | `LEGACY_DIRNAME`, `legacy_worktrees`, runner reclamation at the old root | 0.7.0 | worktrees created before 0.7.0 | 0.10.0 |
-| 10 | `record.get("producer")` raw fallback in `telemetry._producer` | after v0.7.0 | 0.7.0 records without the key | 0.10.0 |
-| 11 | `docs/examples/reviewers/` wrapper copies | 0.9.0 | review commands that still run an example wrapper path | 0.10.0 |
-| 12 | `legacy=True` in `gitx.diff_text_by_path` and `diff.build_bundle` (`_legacy_diff_text_by_path`), and the second pass in `refresh_validation._manifest` | after v0.8.1 | review digests in notes from 0.8.1 and earlier: abbreviated object IDs | 0.10.0 |
-| 13 | The attribute-shaped text that `_legacy_diff_text_by_path` builds and its binary-marker check | after v0.8.1 | review digests in notes from 0.8.1 and earlier: text that followed the checkout's Git attributes | 0.10.0, with row 12 |
+| 7 | `discard_retired_null_fields` on attestations | 0.7.0 | 0.6.0 verified notes | 0.11.0 |
+| 8 | `REMOVED_CONFIG_KEYS` entries removed in 0.7.0 | 0.7.0 | 0.6.0 snapshots and config files | 0.11.0 |
+| 9 | `LEGACY_DIRNAME`, `legacy_worktrees`, runner reclamation at the old root | 0.7.0 | worktrees created before 0.7.0 | 0.11.0 |
+| 10 | `record.get("producer")` raw fallback in `telemetry._producer` | after v0.7.0 | 0.7.0 records without the key | 0.11.0 |
+| 11 | `docs/examples/reviewers/` wrapper copies | 0.9.0 | review commands that still run an example wrapper path | 0.11.0 |
+| 12 | `legacy=True` in `gitx.diff_text_by_path` and `diff.build_bundle` (`_legacy_diff_text_by_path`), and the second pass in `refresh_validation._manifest` | after v0.8.1 | review digests in notes from 0.8.1 and earlier: abbreviated object IDs | 0.11.0 |
+| 13 | The attribute-shaped text that `_legacy_diff_text_by_path` builds and its binary-marker check | after v0.8.1 | review digests in notes from 0.8.1 and earlier: text that followed the checkout's Git attributes | 0.11.0, with row 12 |
 
 Run schema 2 and fingerprint version 2 do not change in any stage. The attestation schema 8 change is separate; see `COMPATIBILITY.md`.
 No stage rewrites saved data or deletes user work. Rejected records keep the existing
@@ -167,7 +173,7 @@ in `agentic_preflight/config.py` and their cases in `tests/test_config.py`. A 0.
 then fails verification with `incompatible_schema`-style recovery text, which is correct:
 0.6.0 already refused to read 0.5.x run records.
 
-## Stage 2: 0.10.0
+## Stage 2: 0.11.0
 
 ### 7. Null retired attestation fields
 
@@ -175,12 +181,12 @@ Attestation notes outlive runs: a branch verified under 0.6.0 can still be open 
 verifier moves to 0.9.0. Keeping `discard_retired_null_fields` one release longer costs
 six lines and avoids forcing a re-run on an open PR. Delete it, and the matching cases in
 `tests/test_models.py`, `tests/test_store.py`, `tests/test_evidence_transport.py`, and
-`tests/test_telemetry.py`, in 0.10.0.
+`tests/test_telemetry.py`, in 0.11.0.
 
 ### 8. Config sections removed in 0.7.0
 
 `("reuse", "*")`, `("ci", "*")`, and `("hook", "enabled")` serve two readers: historical
-snapshots in notes, and user configuration files that still carry the sections. In 0.10.0
+snapshots in notes, and user configuration files that still carry the sections. In 0.11.0
 both become plain unknown-key errors. Delete the entries, `discard_retired_sections`, the
 wildcard warning branch in `load_config`, `_without_removed_keys` and its call in
 `snapshot_config`, and the `tolerate_removed_keys` parameter of `load_config` together
@@ -209,11 +215,11 @@ explicit root of that name stays valid. Note the envelope key removal in
 
 `producer` itself is not a shim and never becomes required. A 0.7.0 record has no
 producer, and 0.8.0 rewrites it with `"producer": null` rather than inventing one, so
-0.10.0 still meets null producers inside its support window and must read them. Null is
+0.11.0 still meets null producers inside its support window and must read them. Null is
 the honest value for "unknown", and the summary keeps reporting it as such.
 
 What does expire is the missing key. Every record 0.8.0 writes carries the key, so in
-0.10.0 the `record.get("producer")` fallback in `telemetry._producer`, which exists for
+0.11.0 the `record.get("producer")` fallback in `telemetry._producer`, which exists for
 raw records without it, can go. The model field stays `Producer | None`.
 
 ### 11. Reviewer example copies
@@ -223,7 +229,7 @@ Issue #364 moved the example reviewer wrappers into `agentic_preflight/reviewers
 `docs/examples/reviewers/` stay for one release as standard-library copies, which
 `test_example_wrappers_stay_in_sync_with_the_packaged_reviewer` in
 `tests/test_reviewer_examples.py` keeps identical to the legacy adapter modules in the package, so that a configured
-`python3 -S -B docs/examples/reviewers/<provider>_review.py` command keeps working. In 0.10.0:
+`python3 -S -B docs/examples/reviewers/<provider>_review.py` command keeps working. In 0.11.0:
 
 - Before the removal, switch the callers that still run a copy: this repository's
   `[review] command` in `.agentic-preflight.toml` (a human-review path; update
@@ -234,14 +240,14 @@ Issue #364 moved the example reviewer wrappers into `agentic_preflight/reviewers
 - Decide whether `docs/examples/reviewers/**` stays in the `init` template's
   `human_review_paths` (`agentic_preflight/initcmd.py`), in `docs/configuration.md`, and in
   the example configurations. It then protects only wrappers that users copied before
-  0.10.0. `tests/test_hook.py` and `tests/test_reviewer_examples.py` pin those entries.
+  0.11.0. `tests/test_hook.py` and `tests/test_reviewer_examples.py` pin those entries.
 - Update `docs/independent-review.md`, and add a `removed` changelog fragment.
 
 ### 12. Abbreviated review patches
 
 Review patches name full object IDs since 0.9.0. Notes that 0.8.1 and
 earlier wrote hash patches whose `index` lines abbreviate them, and the verifier rebuilds
-that text when the full-ID text does not reproduce a note's digest. In 0.10.0 a release
+that text when the full-ID text does not reproduce a note's digest. In 0.11.0 a release
 no longer reads 0.8 notes, so delete:
 
 - `agentic_preflight/gitx.py`: `_LEGACY_ABBREV_CONFIG`, `_legacy_diff_text_by_path`, the
@@ -298,7 +304,7 @@ Add `agentic_preflight/_compat.py` holding one table:
 ```python
 REMOVALS: Final = (
     # (identifier, introduced_in, remove_in)
-    ("models.Attestation.discard_retired_null_fields", "0.7.0", "0.10.0"),
+    ("models.Attestation.discard_retired_null_fields", "0.7.0", "0.11.0"),
     ...,
 )
 ```
