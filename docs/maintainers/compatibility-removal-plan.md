@@ -24,7 +24,9 @@ Under this rule, 0.8.0 must read 0.7.0 records, notes, and snapshots. It need no
 > **Schedule note, 2026-12-24.** 0.10.0 ships the attestation schema 8 change and the
 > reviewer sandbox with nothing from stage 2. Rows 7 to 13 move to 0.11.0. Notes from
 > 0.9.0 and earlier already fail verification in 0.10.0 because of the schema change, so
-> rows 7, 12, and 13 no longer protect a note that a verifier accepts. The rule is
+> rows 7, 12, and 13 no longer protect a note that a verifier accepts. That break is a
+> deliberate exception to the rule above, for attestation notes only: 0.10.0 still reads
+> the run records and configuration snapshots that 0.9.0 wrote. The rule is otherwise
 > unchanged.
 
 ## Inventory and schedule
