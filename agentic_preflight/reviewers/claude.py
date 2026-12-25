@@ -86,27 +86,29 @@ def confined(context: dict[str, Any]) -> Iterator[tuple[list[str], dict[str, str
     environment = dict(os.environ)
     if sys.platform == "win32":
         yield ["--permission-mode", "dontAsk"], environment
-        return
-    parent = SHORT_TEMP if os.path.isdir(SHORT_TEMP) else None
-    try:
-        # Unlike a plain `rmtree`, this also removes read-only directories that a command left.
-        holder = tempfile.TemporaryDirectory(prefix="ap-", dir=parent, ignore_cleanup_errors=True)
-    except OSError as exc:
-        raise ReviewerError(f"cannot create a scratch directory: {exc}") from exc
-    with holder as name:
-        scratch = Path(name).resolve()
-        # These tools write to the worktree by default, and fail when they cannot. Pytest
-        # only warns, which fails a project that turns warnings into errors.
-        ignored = "-W ignore::pytest.PytestCacheWarning"
-        environment.update(
-            CLAUDE_CODE_TMPDIR=str(scratch),
-            RUFF_CACHE_DIR=str(scratch / "ruff"),
-            MYPY_CACHE_DIR=str(scratch / "mypy"),
-            COVERAGE_FILE=str(scratch / ".coverage"),
-            PYTEST_ADDOPTS=f"{os.environ.get('PYTEST_ADDOPTS', '')} {ignored}".strip(),
-        )
-        settings = json.dumps(_sandbox_settings(context, scratch))
-        yield ["--permission-mode", "dontAsk", "--settings", settings], environment
+    else:
+        parent = SHORT_TEMP if os.path.isdir(SHORT_TEMP) else None
+        try:
+            # Unlike a plain `rmtree`, this also removes read-only directories that a command left.
+            holder = tempfile.TemporaryDirectory(
+                prefix="ap-", dir=parent, ignore_cleanup_errors=True
+            )
+        except OSError as exc:
+            raise ReviewerError(f"cannot create a scratch directory: {exc}") from exc
+        with holder as name:
+            scratch = Path(name).resolve()
+            # These tools write to the worktree by default, and fail when they cannot. Pytest
+            # only warns, which fails a project that turns warnings into errors.
+            ignored = "-W ignore::pytest.PytestCacheWarning"
+            environment.update(
+                CLAUDE_CODE_TMPDIR=str(scratch),
+                RUFF_CACHE_DIR=str(scratch / "ruff"),
+                MYPY_CACHE_DIR=str(scratch / "mypy"),
+                COVERAGE_FILE=str(scratch / ".coverage"),
+                PYTEST_ADDOPTS=f"{os.environ.get('PYTEST_ADDOPTS', '')} {ignored}".strip(),
+            )
+            settings = json.dumps(_sandbox_settings(context, scratch))
+            yield ["--permission-mode", "dontAsk", "--settings", settings], environment
 
 
 #: How a failed command's result starts when its sandbox did not: with a message from
