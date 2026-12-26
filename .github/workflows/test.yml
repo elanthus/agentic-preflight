@@ -56,6 +56,13 @@ jobs:
       - name: Type check (mypy)
         run: uv run mypy agentic_preflight
 
+      # mypy skips code guarded by another platform's sys.platform check, so a
+      # Linux or macOS runner misses errors that only Windows reports. Pull
+      # requests have no Windows runner; this covers its type check, not its tests.
+      - name: Type check for Windows (mypy)
+        if: runner.os != 'Windows'
+        run: uv run mypy --platform win32 agentic_preflight
+
       - name: Test (pytest)
         run: uv run pytest ${{ inputs.coverage && '--cov=agentic_preflight --cov-report=term-missing --cov-report=xml' || '' }}
 
