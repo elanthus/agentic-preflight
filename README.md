@@ -23,6 +23,13 @@ The installer copies the same skill into Codex, Claude Code, Cursor, OpenCode, a
 - **Inspect each stage.** The run record includes skipped stages, failures, findings, and approvals.
 - **Keep results with their inputs.** A changed commit, configuration, or intent cannot use unrelated evidence.
 
+**[Why review documentation separately?](https://github.com/elanthus/agentic-preflight/blob/v0.10.0/docs/evals/documentation-review.md)**
+
+Coding agents regularly skipped documentation updates in my projects, even when I explicitly asked for them.
+Across 415 merged pull requests, Preflight recorded documentation fixes in 26.
+In 23 of those, a fix followed a code review that found nothing.
+In 16, a fix changed a file outside the preceding diff.
+
 Agentic Preflight is in beta.
 The [compatibility policy](https://github.com/elanthus/agentic-preflight/blob/v0.10.0/COMPATIBILITY.md)
 lists the supported platforms and each compatibility change.
@@ -91,6 +98,10 @@ If you have an earlier version, see [Releases and upgrades](#releases-and-upgrad
 Suppose a checkout API and its client both need to handle an empty cart.
 You or your coding tool start two sessions in separate Git worktrees, each on its own branch.
 Preflight tracks one active run per source worktree.
+
+Early versions allowed only one active run per clone. An interrupted agent could block unrelated work in another worktree.
+Preflight now keeps active runs separate, shares run history across the clone, and locks shared resources only when needed.
+[Why active runs belong to worktrees](https://github.com/elanthus/agentic-preflight/blob/v0.10.0/docs/adr/0002-scope-run-ownership-to-worktrees.md)
 
 1. In parallel, ask Codex to return a validation error from the API and Claude Code to display that error in the client.
    Have each agent commit its change.
@@ -344,11 +355,7 @@ In Preflight, changing the objective now invalidates review. The other projects 
 As of 2026-10-30, across three public repositories, [442 of 665 merged pull requests
 record Preflight use, with 110 containing concrete finding records](https://github.com/elanthus/agentic-preflight/blob/v0.10.0/docs/dogfooding-case-study.md#public-snapshot-as-of-103026).
 These are one owner's PR records, not a measure of external adoption or distinct defects fixed.
-
-[Why Preflight reviews documentation separately](https://github.com/elanthus/agentic-preflight/blob/v0.10.0/docs/evals/documentation-review.md)
-looks at 415 merged pull requests matched to local runs, some also in the October study.
-The documentation stage recorded fixes in 26 of those pull requests.
-In 16 of the 26, a fix updated a file outside the preceding diff.
+The [documentation study](https://github.com/elanthus/agentic-preflight/blob/v0.10.0/docs/evals/documentation-review.md) matched PRs to local runs and overlaps with this sample.
 
 ### Tests
 
